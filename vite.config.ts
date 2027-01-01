@@ -10,20 +10,22 @@ export default defineConfig({
   build: {
     target: 'es2022',
     sourcemap: false,
+    chunkSizeWarningLimit: 600,
     rollupOptions: {
       output: {
-        manualChunks: {
-          'vendor-react': ['react', 'react-dom'],
-          'vendor-data': ['dexie', 'dexie-react-hooks', '@supabase/supabase-js'],
-          'vendor-markdown': [
-            'katex',
-            'react-markdown',
-            'remark-gfm',
-            'remark-math',
-            'rehype-katex',
-          ],
-          'vendor-pdf': ['pdfjs-dist'],
-          'vendor-charts': ['recharts'],
+        manualChunks(id) {
+          if (!id.includes('node_modules')) return;
+          if (id.includes('pdfjs-dist')) return 'vendor-pdf';
+          if (id.includes('katex') || id.includes('remark') || id.includes('rehype') || id.includes('react-markdown') || id.includes('micromark') || id.includes('mdast') || id.includes('hast')) {
+            return 'vendor-markdown';
+          }
+          if (id.includes('recharts') || id.includes('d3-') || id.includes('victory-vendor')) {
+            return 'vendor-charts';
+          }
+          if (id.includes('@supabase') || id.includes('dexie')) {
+            return 'vendor-data';
+          }
+          return 'vendor-core';
         },
       },
     },
