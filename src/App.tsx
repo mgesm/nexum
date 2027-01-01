@@ -1,8 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import type { Session } from '@supabase/supabase-js';
 import {
-  BookOpen,
-  CheckCircle2,
+  BarChart3,
   Cloud,
   Layers,
   Loader2,
@@ -14,6 +13,7 @@ import {
 import { AuthScreen } from './components/auth/AuthScreen';
 import { MobileNav } from './components/layout/MobileNav';
 import { Sidebar } from './components/layout/Sidebar';
+import { SubjectModal } from './components/subjects/SubjectModal';
 import {
   applyThemeToDom,
   db,
@@ -32,14 +32,19 @@ import {
   useSyncState,
 } from './db/sync';
 import { useHashRoute } from './hooks/useHashRoute';
-import { APP_PUBLISHED_AT, APP_VERSION } from './types/study';
+import { DashboardPage } from './pages/DashboardPage';
+import { SubjectDetailPage } from './pages/SubjectDetailPage';
+import { APP_PUBLISHED_AT, APP_VERSION, type Subject } from './types/study';
 
 export const App: React.FC = () => {
   const [session, setSession] = useState<Session | null>(null);
   const [cachedOfflineUserId, setCachedOfflineUserId] = useState<string | null>(null);
   const [authChecking, setAuthChecking] = useState(true);
   const [syncBootstrapping, setSyncBootstrapping] = useState(false);
-  const [phaseNotice, setPhaseNotice] = useState<string | null>(null);
+
+  // Estado del modal CRUD de asignaturas
+  const [subjectModalOpen, setSubjectModalOpen] = useState(false);
+  const [editingSubject, setEditingSubject] = useState<Subject | null>(null);
 
   const { route, navigate } = useHashRoute();
   const subjects = useActiveSubjects() ?? [];
@@ -112,11 +117,14 @@ export const App: React.FC = () => {
     void saveUserConfig({ theme: nextTheme });
   };
 
-  const handleCreateSubjectPlaceholder = () => {
-    setPhaseNotice(
-      'El modal de creación y edición de asignaturas (SubjectModal.tsx) se habilita en la Fase 2.'
-    );
-    window.setTimeout(() => setPhaseNotice(null), 4000);
+  const handleOpenCreateSubject = () => {
+    setEditingSubject(null);
+    setSubjectModalOpen(true);
+  };
+
+  const handleOpenEditSubject = (subject: Subject) => {
+    setEditingSubject(subject);
+    setSubjectModalOpen(true);
   };
 
   if (authChecking) {
@@ -139,6 +147,10 @@ export const App: React.FC = () => {
     route.page === 'subject'
       ? topics.filter((t) => t.subjectId === route.subjectId)
       : [];
+  const activeSubjectCards =
+    route.page === 'subject'
+      ? flashcards.filter((f) => f.subjectId === route.subjectId)
+      : [];
 
   return (
     <div className="min-h-screen flex bg-[#FAFAFA] text-[#09090B] dark:bg-[#09090B] dark:text-[#FAFAFA]">
@@ -146,7 +158,7 @@ export const App: React.FC = () => {
         route={route}
         onNavigate={navigate}
         subjects={subjects}
-        onCreateSubject={handleCreateSubjectPlaceholder}
+        onCreateSubject={handleOpenCreateSubject}
         theme={userConfig.theme}
         onToggleTheme={handleToggleTheme}
         syncState={syncState}
@@ -191,80 +203,55 @@ export const App: React.FC = () => {
           </div>
         </header>
 
-        {/* Contenido principal (Cimientos Fase 1 verificables en vivo) */}
-        <main className="flex-1 max-w-5xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-8">
-          {phaseNotice && (
-            <div className="mb-4 rounded-xl border border-blue-500/30 bg-blue-500/10 px-4 py-2.5 text-xs text-blue-600 dark:text-blue-400">
-              {phaseNotice}
-            </div>
-          )}
-
+        {/* Contenido principal */}
+        <main className="flex-1 max-w-6xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-8">
           {syncBootstrapping ? (
             <div className="py-20 flex flex-col items-center justify-center gap-3 text-zinc-500">
               <Loader2 className="w-6 h-6 animate-spin text-blue-500" />
               <p className="text-sm">Sincronizando espacio de estudio...</p>
             </div>
+          ) : route.page === 'dashboard' ? (
+            <DashboardPage
+              subjects={subjects}
+              topics={topics}
+              flashcards={flashcards}
+              studySessions={studySessions}
+              userConfig={userConfig}
+              onNavigate={navigate}
+              onCreateSubject={handleOpenCreateSubject}
+              onEditSubject={handleOpenEditSubject}
+            />
           ) : route.page === 'subject' ? (
-            <div className="space-y-6">
-              {activeSubject ? (
-                <>
-                  <div className="flex flex-wrap items-center justify-between gap-4 pb-4 border-b border-[#E4E4E7] dark:border-[#27272A]">
-                    <div className="flex items-center gap-3">
-                      <span
-                        className="w-3.5 h-3.5 rounded-full shrink-0"
-                        style={{ backgroundColor: activeSubject.color }}
-                      />
-                      <div>
-                        <div className="flex items-center gap-2">
-                          <h1 className="text-xl font-semibold tracking-tight">
-                            {activeSubject.name}
-                          </h1>
-                          {activeSubject.code && (
-                            <span className="px-2 py-0.5 text-xs font-mono rounded-md border border-[#E4E4E7] dark:border-[#27272A] text-zinc-500">
-                              {activeSubject.code}
-                            </span>
-                          )}
-                        </div>
-                        <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-0.5">
-                          Examen: {activeSubject.examDate} · Peso: {activeSubject.examWeightPercent}% ·{' '}
-                          {activeSubject.type === 'quantitative'
-                            ? 'Cuantitativa / Técnica'
-                            : 'Teórica / Jurídica'}
-                        </p>
-                      </div>
-                    </div>
-                  </div>
-
-                  <div className="space-y-3">
-                    <h2 className="text-sm font-medium text-zinc-500 dark:text-zinc-400">
-                      Temas sincronizados en IndexedDB + Supabase ({activeSubjectTopics.length})
-                    </h2>
-                    {activeSubjectTopics.map((topic) => (
-                      <div
-                        key={topic.id}
-                        className="rounded-xl border border-[#E4E4E7] dark:border-[#27272A] bg-white dark:bg-[#18181B] p-4 flex items-center justify-between gap-4"
-                      >
-                        <div className="min-w-0">
-                          <p className="text-sm font-medium truncate">{topic.title}</p>
-                          <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-1">
-                            Estado: <span className="font-mono">{topic.status}</span> · Fórmulas:{' '}
-                            {topic.keyFormulas.length} · Subtareas: {topic.subTasks.length}
-                          </p>
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                </>
-              ) : (
-                <p className="text-sm text-zinc-500">Asignatura no encontrada.</p>
-              )}
-            </div>
+            activeSubject ? (
+              <SubjectDetailPage
+                subject={activeSubject}
+                topics={activeSubjectTopics}
+                flashcards={activeSubjectCards}
+                activeTab={route.tab}
+                selectedTopicId={route.topicId}
+                onNavigate={navigate}
+                onEditSubject={handleOpenEditSubject}
+              />
+            ) : (
+              <div className="rounded-xl border border-[#E4E4E7] dark:border-[#27272A] bg-white dark:bg-[#18181B] p-8 text-center space-y-3">
+                <p className="text-sm text-zinc-500 dark:text-zinc-400">
+                  La asignatura seleccionada no existe o ha sido eliminada.
+                </p>
+                <button
+                  type="button"
+                  onClick={() => navigate({ page: 'dashboard' })}
+                  className="px-4 py-2 rounded-lg text-xs font-medium bg-zinc-900 text-white dark:bg-zinc-100 dark:text-zinc-900"
+                >
+                  Volver al Command Center
+                </button>
+              </div>
+            )
           ) : route.page === 'settings' ? (
             <div className="space-y-6 max-w-xl">
               <div>
                 <h1 className="text-xl font-semibold tracking-tight">Ajustes y Sincronización</h1>
                 <p className="text-sm text-zinc-500 dark:text-zinc-400 mt-1">
-                  Estado base de la Fase 1 (la configuración completa de Gemini, Pomodoro y Backup JSON se completa en la Fase 5).
+                  La configuración completa de Gemini, tiempos Pomodoro y Backup JSON se activa en la Fase 5.
                 </p>
               </div>
 
@@ -325,86 +312,22 @@ export const App: React.FC = () => {
               </div>
             </div>
           ) : (
-            <div className="space-y-6">
-              <div className="flex flex-wrap items-center justify-between gap-4">
-                <div>
-                  <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20 mb-2">
-                    <CheckCircle2 className="w-3.5 h-3.5" />
-                    <span>Fase 1 Completada · Arquitectura Local-First + Supabase</span>
-                  </div>
-                  <h1 className="text-2xl font-semibold tracking-tight">
-                    {route.page === 'flashcards'
-                      ? 'Flashcards & Repetición Espaciada'
-                      : route.page === 'analytics'
-                      ? 'Analítica & Temporizador Deep Work'
-                      : 'Command Center · Nexum ADE'}
-                  </h1>
-                  <p className="text-sm text-zinc-500 dark:text-zinc-400 mt-1">
-                    Persistencia Dexie.js, autenticación y sincronización en tiempo real con Supabase listas.
-                  </p>
-                </div>
+            <div className="rounded-xl border border-[#E4E4E7] dark:border-[#27272A] bg-white dark:bg-[#18181B] p-8 space-y-3">
+              <div className="inline-flex items-center gap-2 text-blue-500">
+                {route.page === 'flashcards' ? (
+                  <Layers className="w-5 h-5" />
+                ) : (
+                  <BarChart3 className="w-5 h-5" />
+                )}
+                <h1 className="text-lg font-semibold text-zinc-900 dark:text-zinc-100">
+                  {route.page === 'flashcards'
+                    ? `Flashcards & Test (${flashcards.length} tarjetas cargadas)`
+                    : `Analítica & Deep Work (${studySessions.length} sesiones registradas)`}
+                </h1>
               </div>
-
-              {/* Resumen vivo de las tablas sembradas */}
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-                <div className="rounded-xl border border-[#E4E4E7] dark:border-[#27272A] bg-white dark:bg-[#18181B] p-4">
-                  <p className="text-xs text-zinc-500 dark:text-zinc-400">Asignaturas</p>
-                  <p className="text-2xl font-semibold mt-1 tabular-nums">{subjects.length}</p>
-                </div>
-                <div className="rounded-xl border border-[#E4E4E7] dark:border-[#27272A] bg-white dark:bg-[#18181B] p-4">
-                  <p className="text-xs text-zinc-500 dark:text-zinc-400">Temas cargados</p>
-                  <p className="text-2xl font-semibold mt-1 tabular-nums">{topics.length}</p>
-                </div>
-                <div className="rounded-xl border border-[#E4E4E7] dark:border-[#27272A] bg-white dark:bg-[#18181B] p-4">
-                  <p className="text-xs text-zinc-500 dark:text-zinc-400">Flashcards SM-2</p>
-                  <p className="text-2xl font-semibold mt-1 tabular-nums">{flashcards.length}</p>
-                </div>
-                <div className="rounded-xl border border-[#E4E4E7] dark:border-[#27272A] bg-white dark:bg-[#18181B] p-4">
-                  <p className="text-xs text-zinc-500 dark:text-zinc-400">Sesiones registradas</p>
-                  <p className="text-2xl font-semibold mt-1 tabular-nums">
-                    {studySessions.length}
-                  </p>
-                </div>
-              </div>
-
-              {/* Tarjetas de las asignaturas semilla */}
-              <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-                {subjects.map((subject) => {
-                  const subjTopics = topics.filter((t) => t.subjectId === subject.id);
-                  const subjCards = flashcards.filter((f) => f.subjectId === subject.id);
-                  return (
-                    <button
-                      key={subject.id}
-                      type="button"
-                      onClick={() =>
-                        navigate({ page: 'subject', subjectId: subject.id, tab: 'syllabus' })
-                      }
-                      className="text-left rounded-xl border border-[#E4E4E7] dark:border-[#27272A] bg-white dark:bg-[#18181B] p-5 hover:border-zinc-400 dark:hover:border-zinc-600 transition-colors"
-                    >
-                      <div className="flex items-center justify-between gap-2 mb-3">
-                        <span
-                          className="w-3 h-3 rounded-full"
-                          style={{ backgroundColor: subject.color }}
-                        />
-                        <span className="text-xs font-mono text-zinc-400">
-                          Examen: {subject.examDate}
-                        </span>
-                      </div>
-                      <h3 className="font-semibold text-base">{subject.name}</h3>
-                      <div className="mt-3 flex items-center gap-4 text-xs text-zinc-500 dark:text-zinc-400">
-                        <span className="inline-flex items-center gap-1">
-                          <BookOpen className="w-3.5 h-3.5" />
-                          {subjTopics.length} temas
-                        </span>
-                        <span className="inline-flex items-center gap-1">
-                          <Layers className="w-3.5 h-3.5" />
-                          {subjCards.length} flashcards
-                        </span>
-                      </div>
-                    </button>
-                  );
-                })}
-              </div>
+              <p className="text-sm text-zinc-500 dark:text-zinc-400">
+                Este módulo interactivo se construye en la Fase 4. Tus datos ya están cargados y sincronizados con Supabase.
+              </p>
             </div>
           )}
         </main>
@@ -414,7 +337,23 @@ export const App: React.FC = () => {
         route={route}
         onNavigate={navigate}
         subjects={subjects}
-        onCreateSubject={handleCreateSubjectPlaceholder}
+        onCreateSubject={handleOpenCreateSubject}
+      />
+
+      <SubjectModal
+        isOpen={subjectModalOpen}
+        initialSubject={editingSubject}
+        onClose={() => setSubjectModalOpen(false)}
+        onSaved={(saved) => {
+          if (!editingSubject) {
+            navigate({ page: 'subject', subjectId: saved.id, tab: 'syllabus' });
+          }
+        }}
+        onDeleted={(deletedId) => {
+          if (route.page === 'subject' && route.subjectId === deletedId) {
+            navigate({ page: 'dashboard' });
+          }
+        }}
       />
     </div>
   );

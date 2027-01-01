@@ -1,8 +1,8 @@
 # Nexum — Contexto técnico y operativo
 
-> **Versión del documento:** 1.0  
+> **Versión del documento:** 1.1  
 > **Última actualización:** 2027-01-01  
-> **Versión de aplicación (`APP_VERSION`):** `2027.01.01.1`  
+> **Versión de aplicación (`APP_VERSION`):** `2027.01.01.2`  
 > **Repositorio:** `mgesm/nexum` (rama `main`)  
 > **Producción:** https://mgesm.github.io/nexum/  
 > **Supabase:** proyecto `bpwwjfibxjvrkodhvthe` (`habtrack`, tablas aisladas `nexum_*`)
@@ -55,7 +55,7 @@ Todas las tablas cuentan con trigger `trg_nexum_*_updated_at` (`public.nexum_set
 ## 4. Plan de Fases
 
 - [x] **Fase 1 (Carbon):** Provisionamiento GitHub + Supabase (`nexum_*` + RLS + Realtime), arquitectura Vite/TS/Tailwind, Dexie + motor `sync.ts` + `seedData.ts`, `AuthScreen` y layout responsive (`Sidebar` + `MobileNav`).
-- [ ] **Fase 2 (Neon):** `planner.ts` (urgencia y curva del olvido), `DashboardPage`, `SubjectModal` y vista de `Temario` en `SubjectDetailPage`.
+- [x] **Fase 2 (Neon):** `planner.ts` (urgencia y curva del olvido), `DashboardPage`, `SubjectModal` y vista de `Temario` en `SubjectDetailPage`.
 - [ ] **Fase 3 (Carbon):** `MathMarkdown`, `pdfExtractor` (worker `pdfjs-dist`), `geminiClient`, `TopicEditor` y `CheatSheetView` (`@media print`).
 - [ ] **Fase 4 (Neon):** `spacedRepetition` (SM-2), `FlashcardsPage` (`StudyDeck` + `QuizMode`), `TimerContext`, `FocusTimer`, `ZenModeOverlay` y `AnalyticsPage` (Recharts).
 - [ ] **Fase 5 (Helium):** `SettingsPage`, `backup.ts` (JSON), auditoría final y despliegue verificado en `https://mgesm.github.io/nexum/`.
@@ -67,3 +67,4 @@ Todas las tablas cuentan con trigger `trg_nexum_*_updated_at` (`public.nexum_set
 | Fecha | Fase / Versión | Cambios | Validación |
 |---|---|---|---|
 | 2027-01-01 | Fase 1 (`2027.01.01.1`) | Creación de `mgesm/nexum`, configuración de GitHub Pages y variables de Actions, migración `nexum_initial_schema` en Supabase `bpwwjfibxjvrkodhvthe`, base Vite+React+TS+Tailwind, Dexie + motor de sincronización bidireccional/offline/Realtime, semilla protegida multidispositivo, pantalla de acceso Auth y layout responsive PC/iPhone. | `tsc --noEmit`, `npm run build` con `VITE_BASE_PATH=/nexum/` y `get_advisors` en Supabase sin alertas en `nexum_*`. |
+| 2027-01-01 | Fase 2 (`2027.01.01.2`) | Implementación de `planner.ts` (progreso ponderado, índice de urgencia, top 3 temas diarios, alerta Curva del Olvido $\ge 7$d, racha y objetivo diario), `SubjectModal.tsx`, `DashboardPage.tsx` (Command Center + temporizador rápido funcional) y `SubjectDetailPage.tsx` (temario CRUD, reordenación, semáforo de dominio y checklist de subtareas). | `tsc --noEmit`, `npm run build` con `VITE_BASE_PATH=/nexum/` y despliegue en GitHub Pages. |
