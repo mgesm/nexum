@@ -9,10 +9,15 @@ import {
   Clock,
   ExternalLink,
   FileText,
+  List,
   Loader2,
   MapPin,
   RefreshCw,
 } from 'lucide-react';
+import {
+  ExamCalendarView,
+  type CalendarExamItem,
+} from '../components/schedule/ExamCalendarView';
 import { UCAM_ADE_CATALOG } from '../data/ucamCatalog';
 import {
   getOfficialExamSchedule,
@@ -38,24 +43,14 @@ interface SchedulePageProps {
 
 type ExamFilter =
   | 'upcoming'
+  | 'all'
   | 'final_1c'
   | 'parcial_2c'
   | 'final_2c'
   | 'recuperacion'
   | 'parcial_1c';
 
-interface ExamRowItem {
-  key: string;
-  laureaCode: string;
-  subjectName: string;
-  courseLabel: string;
-  semester: 1 | 2;
-  kind: ExamCallKind;
-  kindLabel: string;
-  slot: OfficialExamSlot;
-  daysLeft: number;
-  linkedSubject?: Subject;
-}
+type ExamRowItem = CalendarExamItem;
 
 function getMondayOfWeek(base: Date): Date {
   const d = new Date(base.getFullYear(), base.getMonth(), base.getDate());
@@ -87,6 +82,7 @@ export const SchedulePage: React.FC<SchedulePageProps> = ({
   onNavigate,
 }) => {
   const [activeTab, setActiveTab] = useState<'exams' | 'timetable'>('exams');
+  const [examViewMode, setExamViewMode] = useState<'list' | 'calendar'>('list');
   const [onlyMySubjects, setOnlyMySubjects] = useState(true);
   const [examFilter, setExamFilter] = useState<ExamFilter>('upcoming');
   const [syncingDates, setSyncingDates] = useState(false);
@@ -154,18 +150,42 @@ export const SchedulePage: React.FC<SchedulePageProps> = ({
       pushSlot('recuperacion', sched.recuperacion);
     }
 
+    // Incluir también asignaturas creadas manualmente sin código Laurea oficial
+    for (const subj of subjects) {
+      const code = resolveSubjectLaureaCode(subj);
+      if (code && UCAM_EXAMS_2026_27[code]) continue;
+      if (!subj.examDate) continue;
+      rows.push({
+        key: `custom-${subj.id}`,
+        laureaCode: '',
+        subjectName: subj.name,
+        courseLabel: subj.code || 'Manual',
+        semester: 1,
+        kind: 'custom',
+        kindLabel: 'Personal',
+        slot: { date: subj.examDate, time: 'Hora manual' },
+        daysLeft: getDaysUntilExam(subj.examDate, now),
+        linkedSubject: subj,
+      });
+    }
+
     return rows.sort((a, b) => {
       const d = a.slot.date.localeCompare(b.slot.date);
       if (d !== 0) return d;
       return a.slot.time.localeCompare(b.slot.time);
     });
-  }, [catalogByCode, userSubjectByCode]);
+  }, [catalogByCode, userSubjectByCode, subjects]);
+
+  const userScopedExamRows = useMemo(() => {
+    if (!onlyMySubjects || (userSubjectByCode.size === 0 && !subjects.some((s) => Boolean(s.examDate)))) {
+      return examRows;
+    }
+    return examRows.filter((row) => Boolean(row.linkedSubject));
+  }, [examRows, onlyMySubjects, userSubjectByCode.size, subjects]);
 
   const filteredExamRows = useMemo(() => {
-    return examRows.filter((row) => {
-      if (onlyMySubjects && userSubjectByCode.size > 0 && !row.linkedSubject) {
-        return false;
-      }
+    return userScopedExamRows.filter((row) => {
+      if (examFilter === 'all') return true;
       if (examFilter === 'upcoming') return row.daysLeft >= 0;
       if (examFilter === 'final_1c') return row.kind === 'final' && row.semester === 1;
       if (examFilter === 'parcial_1c') return row.kind === 'parcial' && row.semester === 1;
@@ -174,7 +194,7 @@ export const SchedulePage: React.FC<SchedulePageProps> = ({
       if (examFilter === 'recuperacion') return row.kind === 'recuperacion';
       return true;
     });
-  }, [examRows, onlyMySubjects, userSubjectByCode.size, examFilter]);
+  }, [userScopedExamRows, examFilter]);
 
   const handleApplyAllOfficialDates = async () => {
     setSyncingDates(true);
@@ -350,12 +370,13 @@ export const SchedulePage: React.FC<SchedulePageProps> = ({
 
       {activeTab === 'exams' ? (
         <div className="space-y-5">
-          {/* Controles de filtro */}
-          <div className="flex flex-wrap items-center justify-between gap-3">
+          {/* Controles de filtro + selector Lista / Calendario */}
+          <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-3">
             <div className="flex flex-wrap items-center gap-1.5">
               {(
                 [
                   { id: 'upcoming', label: 'Próximos' },
+                  { id: 'all', label: 'Todo el curso' },
                   { id: 'final_1c', label: 'Finales 1C (Ene)' },
                   { id: 'parcial_2c', label: 'Parciales 2C (Mar–Abr)' },
                   { id: 'final_2c', label: 'Finales 2C (May–Jun)' },
@@ -378,21 +399,60 @@ export const SchedulePage: React.FC<SchedulePageProps> = ({
               ))}
             </div>
 
-            {userSubjectByCode.size > 0 && (
-              <label className="inline-flex items-center gap-2 text-xs text-zinc-600 dark:text-zinc-300 cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={onlyMySubjects}
-                  onChange={(e) => setOnlyMySubjects(e.target.checked)}
-                  className="rounded accent-blue-600"
-                />
-                <span>Solo mis asignaturas ({userSubjectByCode.size})</span>
-              </label>
-            )}
+            <div className="flex flex-wrap items-center justify-between sm:justify-end gap-3 shrink-0">
+              {subjects.length > 0 && (
+                <label className="inline-flex items-center gap-2 text-xs text-zinc-600 dark:text-zinc-300 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={onlyMySubjects}
+                    onChange={(e) => setOnlyMySubjects(e.target.checked)}
+                    className="rounded accent-blue-600"
+                  />
+                  <span>Solo mis asignaturas ({subjects.length})</span>
+                </label>
+              )}
+
+              {/* Selector Lista vs Calendario */}
+              <div className="inline-flex items-center p-1 rounded-lg bg-zinc-100 dark:bg-zinc-900 border border-[#E4E4E7] dark:border-[#27272A]">
+                <button
+                  type="button"
+                  onClick={() => setExamViewMode('list')}
+                  className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-medium transition-colors ${
+                    examViewMode === 'list'
+                      ? 'bg-white dark:bg-[#18181B] text-zinc-900 dark:text-zinc-50 shadow-sm'
+                      : 'text-zinc-500 hover:text-zinc-800 dark:text-zinc-400 dark:hover:text-zinc-200'
+                  }`}
+                >
+                  <List className="w-3.5 h-3.5" />
+                  <span>Lista</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setExamViewMode('calendar')}
+                  className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-medium transition-colors ${
+                    examViewMode === 'calendar'
+                      ? 'bg-white dark:bg-[#18181B] text-zinc-900 dark:text-zinc-50 shadow-sm'
+                      : 'text-zinc-500 hover:text-zinc-800 dark:text-zinc-400 dark:hover:text-zinc-200'
+                  }`}
+                >
+                  <Calendar className="w-3.5 h-3.5" />
+                  <span>Calendario</span>
+                </button>
+              </div>
+            </div>
           </div>
 
-          {/* Lista de exámenes */}
-          {filteredExamRows.length === 0 ? (
+          {/* Vista Calendario vs Vista Lista */}
+          {examViewMode === 'calendar' ? (
+            <ExamCalendarView
+              exams={filteredExamRows}
+              allExamsCount={userScopedExamRows.length}
+              isShowingOnlyUpcoming={examFilter === 'upcoming'}
+              onShowAllCourse={() => setExamFilter('all')}
+              onNavigate={onNavigate}
+              onUseExamForSubject={handleUseExamForSubject}
+            />
+          ) : filteredExamRows.length === 0 ? (
             <div className="rounded-xl border border-dashed border-[#E4E4E7] dark:border-[#27272A] bg-white dark:bg-[#18181B] p-8 text-center text-xs text-zinc-500">
               No hay exámenes en este filtro. Prueba a desmarcar "Solo mis asignaturas" o cambiar de convocatoria.
             </div>
@@ -442,7 +502,9 @@ export const SchedulePage: React.FC<SchedulePageProps> = ({
                                 ? 'bg-blue-500/15 text-blue-600 dark:text-blue-400'
                                 : row.kind === 'parcial'
                                 ? 'bg-amber-500/15 text-amber-600 dark:text-amber-400'
-                                : 'bg-purple-500/15 text-purple-600 dark:text-purple-400'
+                                : row.kind === 'recuperacion'
+                                ? 'bg-purple-500/15 text-purple-600 dark:text-purple-400'
+                                : 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400'
                             }`}
                           >
                             {row.kindLabel}
