@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useMemo } from 'react';
 import {
   AlertTriangle,
   ArrowRight,
@@ -7,6 +7,7 @@ import {
   Clock,
   Flame,
   Layers,
+  Maximize2,
   Pause,
   Pencil,
   Play,
@@ -15,7 +16,7 @@ import {
   Sparkles,
   Target,
 } from 'lucide-react';
-import { saveStudySession } from '../db/database';
+import { formatTimerClock, useTimer } from '../context/TimerContext';
 import type {
   AppRoute,
   Flashcard,
@@ -40,12 +41,6 @@ interface DashboardPageProps {
   onNavigate: (route: AppRoute) => void;
   onCreateSubject: () => void;
   onEditSubject: (subject: Subject) => void;
-}
-
-function formatClock(totalSeconds: number): string {
-  const m = Math.floor(totalSeconds / 60);
-  const s = totalSeconds % 60;
-  return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
 }
 
 function formatExamDateShort(dateStr: string): string {
@@ -82,75 +77,8 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
   const goalMinutes = Math.max(1, userConfig.dailyGoalMinutes || 180);
   const goalPercent = Math.min(100, Math.round((todayMinutes / goalMinutes) * 100));
 
-  // Widget de Temporizador Rápido (50/10 o 25/5; se enlazará a TimerContext global en Fase 4)
-  const [quickMode, setQuickMode] = useState<'block_50' | 'pomodoro_25'>('block_50');
-  const [selectedSubjectId, setSelectedSubjectId] = useState<string>('');
-  const [secondsLeft, setSecondsLeft] = useState<number>(50 * 60);
-  const [timerRunning, setTimerRunning] = useState(false);
-  const [sessionSavedBanner, setSessionSavedBanner] = useState<string | null>(null);
-  const startedAtRef = useRef<string | null>(null);
-
-  useEffect(() => {
-    if (!selectedSubjectId && plan.subjectSummaries.length > 0) {
-      setSelectedSubjectId(plan.subjectSummaries[0].subject.id);
-    }
-  }, [plan.subjectSummaries, selectedSubjectId]);
-
-  useEffect(() => {
-    if (!timerRunning) return;
-    const interval = window.setInterval(() => {
-      setSecondsLeft((prev) => {
-        if (prev <= 1) {
-          window.clearInterval(interval);
-          setTimerRunning(false);
-          const durationMinutes = quickMode === 'block_50' ? 50 : 25;
-          const targetSubjId = selectedSubjectId || subjects[0]?.id;
-          if (targetSubjId) {
-            const completedIso = new Date().toISOString();
-            const startedIso =
-              startedAtRef.current ??
-              new Date(Date.now() - durationMinutes * 60_000).toISOString();
-            void saveStudySession({
-              id: crypto.randomUUID(),
-              subjectId: targetSubjId,
-              durationMinutes,
-              mode: quickMode,
-              startedAt: startedIso,
-              completedAt: completedIso,
-              deletedAt: null,
-            });
-            setSessionSavedBanner(`Bloque de ${durationMinutes} min registrado.`);
-            window.setTimeout(() => setSessionSavedBanner(null), 4000);
-          }
-          startedAtRef.current = null;
-          return quickMode === 'block_50' ? 50 * 60 : 25 * 60;
-        }
-        return prev - 1;
-      });
-    }, 1000);
-
-    return () => window.clearInterval(interval);
-  }, [timerRunning, quickMode, selectedSubjectId, subjects]);
-
-  const handleSelectQuickMode = (mode: 'block_50' | 'pomodoro_25') => {
-    setTimerRunning(false);
-    startedAtRef.current = null;
-    setQuickMode(mode);
-    setSecondsLeft(mode === 'block_50' ? 50 * 60 : 25 * 60);
-  };
-
-  const handleToggleQuickTimer = () => {
-    if (!timerRunning && !startedAtRef.current) {
-      startedAtRef.current = new Date().toISOString();
-    }
-    setTimerRunning((prev) => !prev);
-  };
-
-  const handleResetQuickTimer = () => {
-    setTimerRunning(false);
-    startedAtRef.current = null;
-    setSecondsLeft(quickMode === 'block_50' ? 50 * 60 : 25 * 60);
-  };
+  // Widget de Temporizador Rápido conectado al TimerContext global persistente
+  const timer = useTimer();
 
   const todayFormatted = now.toLocaleDateString('es-ES', {
     weekday: 'long',
@@ -499,10 +427,11 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
             </div>
             <button
               type="button"
-              onClick={() => onNavigate({ page: 'analytics' })}
-              className="text-xs text-blue-600 dark:text-blue-400 hover:underline"
+              onClick={() => timer.setZenModeOpen(true)}
+              className="inline-flex items-center gap-1 text-xs text-blue-600 dark:text-blue-400 hover:underline"
             >
-              Modo Zen
+              <Maximize2 className="w-3 h-3" />
+              <span>Modo Zen</span>
             </button>
           </div>
 
@@ -511,20 +440,20 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
             <div className="grid grid-cols-2 gap-1 p-1 rounded-lg bg-zinc-100 dark:bg-zinc-900 border border-zinc-200/70 dark:border-zinc-800">
               <button
                 type="button"
-                onClick={() => handleSelectQuickMode('block_50')}
+                onClick={() => timer.setMode('block_50')}
                 className={`py-1.5 text-xs font-medium rounded-md transition-colors ${
-                  quickMode === 'block_50'
+                  timer.mode === 'block_50'
                     ? 'bg-white dark:bg-[#18181B] text-zinc-900 dark:text-zinc-100 shadow-sm'
                     : 'text-zinc-500 dark:text-zinc-400'
                 }`}
               >
-                50 / 10 Deep
+                {timer.workMinutesForMode('block_50')} / {timer.breakMinutesForMode('block_50')} Deep
               </button>
               <button
                 type="button"
-                onClick={() => handleSelectQuickMode('pomodoro_25')}
+                onClick={() => timer.setMode('pomodoro_25')}
                 className={`py-1.5 text-xs font-medium rounded-md transition-colors ${
-                  quickMode === 'pomodoro_25'
+                  timer.mode === 'pomodoro_25'
                     ? 'bg-white dark:bg-[#18181B] text-zinc-900 dark:text-zinc-100 shadow-sm'
                     : 'text-zinc-500 dark:text-zinc-400'
                 }`}
@@ -543,8 +472,8 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
               </label>
               <select
                 id="quick-timer-subject"
-                value={selectedSubjectId}
-                onChange={(e) => setSelectedSubjectId(e.target.value)}
+                value={timer.subjectId}
+                onChange={(e) => timer.setSubjectId(e.target.value)}
                 className="w-full px-3 py-2 text-xs rounded-lg border border-[#E4E4E7] dark:border-[#27272A] bg-[#FAFAFA] dark:bg-[#09090B] focus:outline-none focus:ring-2 focus:ring-blue-500/40"
               >
                 {subjects.map((s) => (
@@ -558,16 +487,22 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
             {/* Reloj */}
             <div className="py-3 text-center">
               <div className="text-4xl font-mono font-semibold tracking-tight tabular-nums">
-                {formatClock(secondsLeft)}
+                {formatTimerClock(timer.displaySeconds)}
               </div>
               <p className="text-[11px] text-zinc-500 dark:text-zinc-400 mt-1">
-                {timerRunning ? 'Sesión en curso' : 'Listo para empezar'}
+                {timer.isRunning
+                  ? timer.phase === 'break'
+                    ? 'Descanso en curso'
+                    : 'Sesión activa · persiste al navegar'
+                  : timer.phase === 'break'
+                  ? 'Descanso listo'
+                  : 'Listo para empezar'}
               </p>
             </div>
 
-            {sessionSavedBanner && (
+            {timer.lastNotice && (
               <div className="rounded-lg bg-emerald-500/10 border border-emerald-500/30 px-3 py-1.5 text-xs text-emerald-600 dark:text-emerald-400 text-center">
-                {sessionSavedBanner}
+                {timer.lastNotice}
               </div>
             )}
 
@@ -576,10 +511,10 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
               <button
                 type="button"
                 disabled={subjects.length === 0}
-                onClick={handleToggleQuickTimer}
+                onClick={timer.toggle}
                 className="flex-1 inline-flex items-center justify-center gap-2 py-2.5 px-4 rounded-lg text-xs font-medium bg-zinc-900 text-white hover:bg-zinc-800 dark:bg-zinc-100 dark:text-zinc-900 dark:hover:bg-zinc-200 disabled:opacity-50 transition-colors"
               >
-                {timerRunning ? (
+                {timer.isRunning ? (
                   <>
                     <Pause className="w-3.5 h-3.5" />
                     <span>Pausar</span>
@@ -594,7 +529,7 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
 
               <button
                 type="button"
-                onClick={handleResetQuickTimer}
+                onClick={timer.reset}
                 aria-label="Reiniciar temporizador"
                 title="Reiniciar"
                 className="p-2.5 rounded-lg border border-[#E4E4E7] dark:border-[#27272A] text-zinc-500 hover:text-zinc-900 dark:hover:text-zinc-100 hover:bg-zinc-100 dark:hover:bg-zinc-800 transition-colors"

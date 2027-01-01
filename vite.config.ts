@@ -23,6 +23,7 @@ export default defineConfig({
             'rehype-katex',
           ],
           'vendor-pdf': ['pdfjs-dist'],
+          'vendor-charts': ['recharts'],
         },
       },
     },
