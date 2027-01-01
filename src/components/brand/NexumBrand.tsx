@@ -5,7 +5,7 @@ interface NexumIconProps {
 }
 
 /**
- * Isotipo geométrico ancho de Nexum (N extendida + nodo azul #3B82F6),
+ * Isotipo Monolith Geometric de Nexum (N geométrica + punto azul #3B82F6),
  * idéntico al icono PWA / favicon (`public/icon.svg`).
  */
 export const NexumIcon: React.FC<NexumIconProps> = ({ className = 'w-7 h-7 rounded-lg' }) => {
@@ -39,13 +39,13 @@ export const NexumIcon: React.FC<NexumIconProps> = ({ className = 'w-7 h-7 round
         height="476"
         rx="98"
         stroke="#27272A"
-        strokeWidth="8"
+        strokeWidth="6"
       />
       <path
-        d="M94 356V156H148L306 296V156H354V356H300L142 216V356H94Z"
+        d="M126 364V148H178L292 292V148H344V364H292L178 220V364H126Z"
         fill="#FAFAFA"
       />
-      <circle cx="398" cy="332" r="24" fill="#3B82F6" />
+      <circle cx="388" cy="342" r="24" fill="#3B82F6" />
     </svg>
   );
 };
@@ -55,43 +55,45 @@ interface NexumWordmarkProps {
 }
 
 /**
- * Logotipo vectorial extendido ("NEXUM.") construido con la misma arquitectura
- * geométrica ancha de la N del icono. Hereda `currentColor` para adaptarse a modo oscuro y claro.
+ * Logotipo vectorial Monolith Geometric ("NEXUM.") con las proporciones exactas
+ * de la Propuesta 1 del mockup. Hereda `currentColor` para modo oscuro y claro.
  */
-export const NexumWordmark: React.FC<NexumWordmarkProps> = ({ className = 'h-3.5 w-auto' }) => (
+export const NexumWordmark: React.FC<NexumWordmarkProps> = ({ className = 'h-4 w-auto' }) => (
   <svg
     className={className}
-    viewBox="0 0 572 76"
+    viewBox="0 0 432 76"
     fill="none"
     xmlns="http://www.w3.org/2000/svg"
     role="img"
     aria-label="NEXUM"
   >
-    {/* N extendida */}
+    {/* N */}
     <path
-      d="M4 70V6H22L77 52V6H92V70H74L19 24V70H4Z"
+      d="M4 70V6H21L56 50V6H73V70H56L21 26V70H4Z"
       fill="currentColor"
     />
-    {/* E extendida */}
+    {/* E */}
     <path
-      d="M116 70V6H196V18.5H131V32H188V44H131V57.5H196V70H116Z"
+      d="M96 70V6H148V20H113V31H143V44H113V56H149V70H96Z"
       fill="currentColor"
     />
-    {/* X extendida */}
-    <path d="M216 6H238L306 70H284L216 6Z" fill="currentColor" />
-    <path d="M284 6H306L238 70H216L284 6Z" fill="currentColor" />
-    {/* U extendida con base geométrica squircle */}
+    {/* X */}
     <path
-      d="M326 6H341V43C341 52.5 347.5 57.5 358 57.5H382C392.5 57.5 399 52.5 399 43V6H414V44C414 61 402 70 383 70H357C338 70 326 61 326 44V6Z"
+      d="M164 70L190 37L166 6H186L201 26L216 6H236L212 37L238 70H218L201 48L184 70H164Z"
       fill="currentColor"
     />
-    {/* M extendida */}
+    {/* U */}
     <path
-      d="M436 70V6H454L487 44L520 6H538V70H523V24L493 58.5H481L451 24V70H436Z"
+      d="M254 6H271V45C271 53 276 57 285 57C294 57 299 53 299 45V6H316V46C316 62 304 71 285 71C266 71 254 62 254 46V6Z"
       fill="currentColor"
     />
-    {/* Punto arquitectónico azul */}
-    <circle cx="556" cy="61" r="9" fill="#3B82F6" />
+    {/* M */}
+    <path
+      d="M337 70V6H356L373 41L390 6H409V70H393V28L378 59H368L353 28V70H337Z"
+      fill="currentColor"
+    />
+    {/* Punto azul arquitectónico */}
+    <circle cx="423" cy="61" r="8.5" fill="#3B82F6" />
   </svg>
 );
 
@@ -108,7 +110,7 @@ export const NexumLogo: React.FC<NexumLogoProps> = ({ variant = 'sidebar' }) => 
     return (
       <div className="inline-flex flex-col items-center gap-3.5 select-none">
         <NexumIcon className="w-14 h-14 rounded-2xl shadow-lg" />
-        <NexumWordmark className="h-[22px] w-auto text-[#09090B] dark:text-[#FAFAFA]" />
+        <NexumWordmark className="h-[24px] w-auto text-[#09090B] dark:text-[#FAFAFA]" />
       </div>
     );
   }
@@ -117,7 +119,7 @@ export const NexumLogo: React.FC<NexumLogoProps> = ({ variant = 'sidebar' }) => 
     return (
       <span className="inline-flex items-center gap-2 select-none">
         <NexumIcon className="w-6 h-6 rounded-md" />
-        <NexumWordmark className="h-[13px] w-auto text-[#09090B] dark:text-[#FAFAFA]" />
+        <NexumWordmark className="h-[15px] w-auto text-[#09090B] dark:text-[#FAFAFA]" />
       </span>
     );
   }
@@ -125,7 +127,7 @@ export const NexumLogo: React.FC<NexumLogoProps> = ({ variant = 'sidebar' }) => 
   return (
     <span className="inline-flex items-center gap-2.5 select-none">
       <NexumIcon className="w-7 h-7 rounded-lg" />
-      <NexumWordmark className="h-[14px] w-auto text-[#09090B] dark:text-[#FAFAFA]" />
+      <NexumWordmark className="h-[16px] w-auto text-[#09090B] dark:text-[#FAFAFA]" />
     </span>
   );
 };
