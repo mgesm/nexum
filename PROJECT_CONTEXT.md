@@ -1,8 +1,8 @@
 # Nexum — Contexto técnico y operativo
 
-> **Versión del documento:** 1.3  
+> **Versión del documento:** 1.4  
 > **Última actualización:** 2027-01-01  
-> **Versión de aplicación (`APP_VERSION`):** `2027.01.01.4`  
+> **Versión de aplicación (`APP_VERSION`):** `2027.01.01.5`  
 > **Repositorio:** `mgesm/nexum` (rama `main`)  
 > **Producción:** https://mgesm.github.io/nexum/  
 > **Supabase:** proyecto `bpwwjfibxjvrkodhvthe` (`habtrack`, tablas aisladas `nexum_*`)
@@ -58,7 +58,7 @@ Todas las tablas cuentan con trigger `trg_nexum_*_updated_at` (`public.nexum_set
 - [x] **Fase 2 (Neon):** `planner.ts` (urgencia y curva del olvido), `DashboardPage`, `SubjectModal` y vista de `Temario` en `SubjectDetailPage`.
 - [x] **Fase 3 (Carbon):** `MathMarkdown`, `pdfExtractor` (worker `pdfjs-dist`), `geminiClient`, `TopicEditor` y `CheatSheetView` (`@media print`).
 - [x] **Fase 4 (Neon):** `spacedRepetition` (SM-2), `FlashcardsPage` (`StudyDeck` + `QuizMode`), `TimerContext`, `FocusTimer`, `ZenModeOverlay` y `AnalyticsPage` (Recharts).
-- [ ] **Fase 5 (Helium):** `SettingsPage`, `backup.ts` (JSON), auditoría final y despliegue verificado en `https://mgesm.github.io/nexum/`.
+- [x] **Fase 5 (Helium):** `SettingsPage`, `backup.ts` (JSON), auditoría final y despliegue verificado en `https://mgesm.github.io/nexum/`.
 
 ---
 
@@ -70,3 +70,4 @@ Todas las tablas cuentan con trigger `trg_nexum_*_updated_at` (`public.nexum_set
 | 2027-01-01 | Fase 2 (`2027.01.01.2`) | Implementación de `planner.ts` (progreso ponderado, índice de urgencia, top 3 temas diarios, alerta Curva del Olvido $\ge 7$d, racha y objetivo diario), `SubjectModal.tsx`, `DashboardPage.tsx` (Command Center + temporizador rápido funcional) y `SubjectDetailPage.tsx` (temario CRUD, reordenación, semáforo de dominio y checklist de subtareas). | `tsc --noEmit`, `npm run build` con `VITE_BASE_PATH=/nexum/` y despliegue en GitHub Pages. |
 | 2027-01-01 | Fase 3 (`2027.01.01.3`) | Motor Markdown+GFM+KaTeX (`MathMarkdown.tsx` + `FormulaLatex`), extractor local de PDFs con worker ESM empaquetado para `/nexum/` (`pdfExtractor.ts`), cliente REST de Google Gemini con prompts diferenciados por perfil cuantitativo/teórico (`geminiClient.ts`), editor dividido con autoguardado y panel temporal PDF/IA (`TopicEditor.tsx`) y formulario rápido imprimible (`CheatSheetView.tsx` + `@media print`). | `tsc --noEmit`, verificación del asset `pdf.worker.min-*.mjs` en `dist/assets/` y despliegue en GitHub Pages. |
 | 2027-01-01 | Fase 4 (`2027.01.01.4`) | Algoritmo SM-2 (`spacedRepetition.ts`), Flashcards con flip 3D/LaTeX/atajos y Modo Test de 10 preguntas (`StudyDeck.tsx`, `QuizMode.tsx`, `FlashcardsPage.tsx`), `TimerContext` global persistente en `localStorage` con aviso sonoro Web Audio API y mini-indicador en navegación, `FocusTimer.tsx`, `ZenModeOverlay.tsx` y `AnalyticsPage.tsx` con gráficas Recharts (barras apiladas 7 días + Horas vs `% dominio`). | `tsc --noEmit`, `npm run build` con `VITE_BASE_PATH=/nexum/` y despliegue en GitHub Pages. |
+| 2027-01-01 | Fase 5 (`2027.01.01.5`) | `backup.ts` (exportación/importación JSON validada con exclusión estricta de `geminiApiKey`, transacción atómica Dexie y propagación a Supabase), `SettingsPage.tsx` (estado/control Sync Supabase, API Key Gemini local con mostrar/ocultar y prueba de conexión, tiempos Pomodoro/objetivo diario, selector tema Oscuro/Claro, backup JSON con confirmación previa y versión), integración final en `App.tsx`, auditoría de `src/` sin `TODOs` y verificación de build/worker/KaTeX en producción. | `tsc --noEmit`, `npm run build` con `VITE_BASE_PATH=/nexum/`, verificación de assets (`pdf.worker.min-*.mjs` + fuentes KaTeX) y despliegue verde en GitHub Pages. |

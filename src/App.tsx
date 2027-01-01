@@ -1,9 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import type { Session } from '@supabase/supabase-js';
 import {
-  Cloud,
   Loader2,
-  LogOut,
   Moon,
   RefreshCw,
   Sun,
@@ -29,15 +27,15 @@ import { supabase } from './db/supabaseClient';
 import {
   bootstrapUserSync,
   syncNow,
-  teardownSyncAndSignOut,
   useSyncState,
 } from './db/sync';
 import { useHashRoute } from './hooks/useHashRoute';
 import { AnalyticsPage } from './pages/AnalyticsPage';
 import { DashboardPage } from './pages/DashboardPage';
 import { FlashcardsPage } from './pages/FlashcardsPage';
+import { SettingsPage } from './pages/SettingsPage';
 import { SubjectDetailPage } from './pages/SubjectDetailPage';
-import { APP_PUBLISHED_AT, APP_VERSION, type Subject } from './types/study';
+import type { Subject } from './types/study';
 
 const MobileTimerPill: React.FC = () => {
   const timer = useTimer();
@@ -284,70 +282,11 @@ export const App: React.FC = () => {
                 theme={userConfig.theme}
               />
             ) : (
-              <div className="space-y-6 max-w-xl">
-                <div>
-                  <h1 className="text-xl font-semibold tracking-tight">Ajustes y Sincronización</h1>
-                  <p className="text-sm text-zinc-500 dark:text-zinc-400 mt-1">
-                    La configuración completa de Gemini, tiempos Pomodoro y Backup JSON se activa en la Fase 5.
-                  </p>
-                </div>
-
-                <div className="rounded-xl border border-[#E4E4E7] dark:border-[#27272A] bg-white dark:bg-[#18181B] p-5 space-y-4">
-                  <div className="flex items-center justify-between">
-                    <div>
-                      <p className="text-xs uppercase tracking-wider text-zinc-400 font-semibold">
-                        Cuenta Supabase
-                      </p>
-                      <p className="text-sm font-medium mt-0.5">
-                        {session?.user.email ?? 'Sesión local offline'}
-                      </p>
-                    </div>
-                    <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20">
-                      <Cloud className="w-3.5 h-3.5" />
-                      {syncState.status === 'syncing'
-                        ? 'Sincronizando...'
-                        : syncState.status === 'offline'
-                        ? 'Offline'
-                        : 'Conectado'}
-                    </span>
-                  </div>
-
-                  <div className="text-xs text-zinc-500 dark:text-zinc-400 space-y-1">
-                    <p>
-                      Última sincronización:{' '}
-                      {syncState.lastSyncAt
-                        ? new Date(syncState.lastSyncAt).toLocaleString('es-ES')
-                        : 'Pendiente'}
-                    </p>
-                    <p>Cola pendiente: {syncState.pendingCount} operaciones</p>
-                    <p>
-                      Versión: <span className="font-mono">{APP_VERSION}</span> ({APP_PUBLISHED_AT})
-                    </p>
-                  </div>
-
-                  <div className="pt-2 flex flex-wrap gap-2">
-                    <button
-                      type="button"
-                      onClick={() => void syncNow()}
-                      className="inline-flex items-center gap-2 px-3.5 py-2 rounded-lg text-xs font-medium border border-[#E4E4E7] dark:border-[#27272A] hover:bg-zinc-100 dark:hover:bg-zinc-800 transition-colors"
-                    >
-                      <RefreshCw
-                        className={`w-3.5 h-3.5 ${syncState.status === 'syncing' ? 'animate-spin' : ''}`}
-                      />
-                      <span>Sincronizar ahora</span>
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() => void teardownSyncAndSignOut()}
-                      className="inline-flex items-center gap-2 px-3.5 py-2 rounded-lg text-xs font-medium border border-red-500/30 text-red-600 dark:text-red-400 hover:bg-red-500/10 transition-colors"
-                    >
-                      <LogOut className="w-3.5 h-3.5" />
-                      <span>Cerrar sesión</span>
-                    </button>
-                  </div>
-                </div>
-              </div>
+              <SettingsPage
+                userConfig={userConfig}
+                syncState={syncState}
+                userEmail={session?.user.email}
+              />
             )}
           </main>
         </div>
