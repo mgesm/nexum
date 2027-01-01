@@ -6,7 +6,9 @@ import {
   ChevronRight,
   Clock,
   MapPin,
+  Pencil,
   Sparkles,
+  StickyNote,
 } from 'lucide-react';
 import type { ExamCallKind, OfficialExamSlot } from '../../data/ucamExams2026';
 import type { AppRoute, Subject } from '../../types/study';
@@ -16,6 +18,7 @@ export type ExamCalendarGranularity = 'week' | 'month' | 'quarter' | 'year';
 
 export interface CalendarExamItem {
   key: string;
+  overrideKey: string;
   laureaCode: string;
   subjectName: string;
   courseLabel: string;
@@ -23,6 +26,8 @@ export interface CalendarExamItem {
   kind: ExamCallKind | 'custom';
   kindLabel: string;
   slot: OfficialExamSlot;
+  officialSlot?: OfficialExamSlot;
+  isEdited?: boolean;
   daysLeft: number;
   linkedSubject?: Subject;
 }
@@ -34,6 +39,7 @@ interface ExamCalendarViewProps {
   onShowAllCourse: () => void;
   onNavigate: (route: AppRoute) => void;
   onUseExamForSubject: (exam: CalendarExamItem) => Promise<void> | void;
+  onEditExam: (exam: CalendarExamItem) => void;
 }
 
 const WEEKDAY_SHORT = ['Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb', 'Dom'];
@@ -141,6 +147,7 @@ export const ExamCalendarView: React.FC<ExamCalendarViewProps> = ({
   onShowAllCourse,
   onNavigate,
   onUseExamForSubject,
+  onEditExam,
 }) => {
   const todayStr = toLocalDateString(new Date());
 
@@ -651,17 +658,32 @@ export const ExamCalendarView: React.FC<ExamCalendarViewProps> = ({
                     </div>
                   )}
 
-                  {/* Desktop/Tablet: chips compactos */}
+                  {/* Desktop/Tablet: chips compactos (pinchar edita el examen) */}
                   <div className="hidden sm:flex flex-col gap-1 w-full overflow-hidden">
                     {items.slice(0, 3).map((item) => {
                       const colors = getKindColors(item.kind);
                       return (
                         <div
                           key={item.key}
-                          className={`px-1.5 py-0.5 rounded border text-[10px] leading-tight truncate flex items-center gap-1 ${colors.pill}`}
-                          title={`${item.subjectName} · ${item.kindLabel} · ${item.slot.time}${
+                          role="button"
+                          tabIndex={0}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setSelectedDate(cell.dateStr);
+                            onEditExam(item);
+                          }}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter' || e.key === ' ') {
+                              e.preventDefault();
+                              e.stopPropagation();
+                              setSelectedDate(cell.dateStr);
+                              onEditExam(item);
+                            }
+                          }}
+                          className={`px-1.5 py-0.5 rounded border text-[10px] leading-tight truncate flex items-center gap-1 hover:brightness-95 dark:hover:brightness-110 transition-all ${colors.pill}`}
+                          title={`Pulsa para editar · ${item.subjectName} · ${item.kindLabel} · ${item.slot.time}${
                             item.slot.room ? ` · Aula ${item.slot.room}` : ''
-                          }`}
+                          }${item.isEdited ? ' (Editado)' : ''}`}
                         >
                           <span
                             className={`w-1.5 h-1.5 rounded-full shrink-0 ${
@@ -677,6 +699,9 @@ export const ExamCalendarView: React.FC<ExamCalendarViewProps> = ({
                             {shortStartHour(item.slot.time)}
                           </span>
                           <span className="truncate font-medium">{item.subjectName}</span>
+                          {item.isEdited && (
+                            <Pencil className="w-2.5 h-2.5 shrink-0 opacity-80 ml-auto" />
+                          )}
                         </div>
                       );
                     })}
@@ -766,13 +791,32 @@ export const ExamCalendarView: React.FC<ExamCalendarViewProps> = ({
                         return (
                           <div
                             key={item.key}
-                            className={`rounded-lg border p-2 text-xs space-y-1 ${colors.pill}`}
+                            role="button"
+                            tabIndex={0}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setSelectedDate(day.dateStr);
+                              onEditExam(item);
+                            }}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter' || e.key === ' ') {
+                                e.preventDefault();
+                                e.stopPropagation();
+                                setSelectedDate(day.dateStr);
+                                onEditExam(item);
+                              }
+                            }}
+                            title="Pulsa para editar fecha, hora o aula"
+                            className={`rounded-lg border p-2 text-xs space-y-1 hover:brightness-95 dark:hover:brightness-110 transition-all cursor-pointer ${colors.pill}`}
                           >
                             <div className="flex items-center justify-between gap-1">
                               <span className="font-mono text-[10px] font-semibold">
                                 {item.slot.time}
                               </span>
-                              {isActive && <Check className="w-3 h-3 text-emerald-500 shrink-0" />}
+                              <span className="inline-flex items-center gap-1 shrink-0">
+                                {item.isEdited && <Pencil className="w-2.5 h-2.5 opacity-80" />}
+                                {isActive && <Check className="w-3 h-3 text-emerald-500" />}
+                              </span>
                             </div>
                             <p className="font-semibold leading-snug text-zinc-900 dark:text-zinc-100">
                               {item.subjectName}
@@ -781,6 +825,11 @@ export const ExamCalendarView: React.FC<ExamCalendarViewProps> = ({
                               <span>{item.kindLabel}</span>
                               {item.slot.room && <span>· {item.slot.room}</span>}
                             </div>
+                            {item.slot.note && (
+                              <p className="text-[10px] text-amber-700 dark:text-amber-300 truncate">
+                                {item.slot.note}
+                              </p>
+                            )}
                           </div>
                         );
                       })}
@@ -838,7 +887,16 @@ export const ExamCalendarView: React.FC<ExamCalendarViewProps> = ({
                 return (
                   <div
                     key={row.key}
-                    className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                    onClick={() => onEditExam(row)}
+                    role="button"
+                    tabIndex={0}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault();
+                        onEditExam(row);
+                      }
+                    }}
+                    className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 hover:bg-zinc-50 dark:hover:bg-zinc-900/50 transition-colors cursor-pointer"
                   >
                     <div className="flex items-start gap-3 min-w-0">
                       <span
@@ -852,13 +910,14 @@ export const ExamCalendarView: React.FC<ExamCalendarViewProps> = ({
                           {row.linkedSubject ? (
                             <button
                               type="button"
-                              onClick={() =>
+                              onClick={(e) => {
+                                e.stopPropagation();
                                 onNavigate({
                                   page: 'subject',
                                   subjectId: row.linkedSubject!.id,
                                   tab: 'syllabus',
-                                })
-                              }
+                                });
+                              }}
                               className="text-sm font-semibold hover:text-blue-600 dark:hover:text-blue-400 text-left"
                             >
                               {row.subjectName}
@@ -874,6 +933,11 @@ export const ExamCalendarView: React.FC<ExamCalendarViewProps> = ({
                           >
                             {row.kindLabel}
                           </span>
+                          {row.isEdited && (
+                            <span className="px-1.5 py-0.5 rounded-md text-[10px] font-semibold bg-amber-500/15 text-amber-700 dark:text-amber-300 border border-amber-500/30">
+                              Editado
+                            </span>
+                          )}
                           <span className="text-[11px] text-zinc-400">
                             {row.courseLabel}
                           </span>
@@ -891,10 +955,17 @@ export const ExamCalendarView: React.FC<ExamCalendarViewProps> = ({
                             </span>
                           )}
                         </div>
+
+                        {row.slot.note && (
+                          <p className="mt-1 inline-flex items-center gap-1 text-[11px] text-amber-700 dark:text-amber-400">
+                            <StickyNote className="w-3 h-3 shrink-0" />
+                            <span>{row.slot.note}</span>
+                          </p>
+                        )}
                       </div>
                     </div>
 
-                    <div className="flex items-center justify-between sm:justify-end gap-2.5 shrink-0 pl-5 sm:pl-0">
+                    <div className="flex items-center justify-between sm:justify-end gap-2 shrink-0 pl-5 sm:pl-0">
                       <span
                         className={`text-xs font-mono font-semibold px-2 py-0.5 rounded-md tabular-nums ${
                           row.daysLeft < 0
@@ -911,6 +982,19 @@ export const ExamCalendarView: React.FC<ExamCalendarViewProps> = ({
                           : `en ${row.daysLeft}d`}
                       </span>
 
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onEditExam(row);
+                        }}
+                        title="Editar fecha, hora o aula"
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-medium border border-[#E4E4E7] dark:border-[#27272A] hover:bg-zinc-100 dark:hover:bg-zinc-800 transition-colors"
+                      >
+                        <Pencil className="w-3 h-3" />
+                        <span>Editar</span>
+                      </button>
+
                       {row.linkedSubject &&
                         (isActiveInPlanner ? (
                           <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-medium bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20">
@@ -920,7 +1004,10 @@ export const ExamCalendarView: React.FC<ExamCalendarViewProps> = ({
                         ) : (
                           <button
                             type="button"
-                            onClick={() => void onUseExamForSubject(row)}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              void onUseExamForSubject(row);
+                            }}
                             className="px-2.5 py-1 rounded-lg text-[11px] font-medium border border-[#E4E4E7] dark:border-[#27272A] hover:bg-zinc-100 dark:hover:bg-zinc-800 transition-colors"
                           >
                             Usar en planificador

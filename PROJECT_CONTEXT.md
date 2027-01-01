@@ -1,8 +1,8 @@
 # Nexum — Contexto técnico y operativo
 
-> **Versión del documento:** 1.7  
+> **Versión del documento:** 1.8  
 > **Última actualización:** 2027-01-01  
-> **Versión de aplicación (`APP_VERSION`):** `2027.01.01.8`  
+> **Versión de aplicación (`APP_VERSION`):** `2027.01.01.9`  
 > **Repositorio:** `mgesm/nexum` (rama `main`)  
 > **Producción:** https://mgesm.github.io/nexum/  
 > **Supabase:** proyecto `bpwwjfibxjvrkodhvthe` (`habtrack`, tablas aisladas `nexum_*`)
@@ -41,6 +41,7 @@
 Migraciones aplicadas:
 - `supabase/migrations/0001_nexum_initial_schema.sql` (`nexum_initial_schema`)
 - `supabase/migrations/0002_nexum_ucam_canvas_fields.sql` (`nexum_ucam_canvas_fields`)
+- `supabase/migrations/0003_nexum_exam_overrides.sql` (`nexum_exam_overrides`)
 
 Edge Function desplegada:
 - `supabase/functions/nexum-ucam-proxy/index.ts` (`nexum-ucam-proxy`): proxy autenticado por JWT de usuario (`supabase.auth.getUser()`) con CORS restringido a `https://mgesm.github.io` / `localhost` y lista blanca anti-SSRF para `laurea.ucam.edu` (guías docentes y horarios semanales PDS en vivo `laurea-schedule`) y `canvas.ucam.edu` (cursos, módulos, PDFs por `fileId`, tareas y calendario `.ics`).
@@ -51,7 +52,7 @@ Edge Function desplegada:
 | `public.nexum_topics` | `id (uuid)` | Temas ordenados (`order_index`), semáforo (`status`), `summary_markdown`, `key_formulas (jsonb)`, `sub_tasks (jsonb)`, `canvas_module_id`, `deleted_at`. RLS por `user_id`. |
 | `public.nexum_flashcards` | `id (uuid)` | Tarjetas Markdown+LaTeX con estado SM-2 (`ease_factor`, `interval_days`, `repetitions`, `next_review_date`), `deleted_at`. RLS por `user_id`. |
 | `public.nexum_study_sessions` | `id (uuid)` | Sesiones Pomodoro / Libre registradas para racha y analítica, `deleted_at`. RLS por `user_id`. |
-| `public.nexum_user_config` | `user_id (uuid)` | Preferencias sincronizadas (`gemini_model`, tiempos Pomodoro, `daily_goal_minutes`, `theme`). **No incluye `gemini_api_key`**. |
+| `public.nexum_user_config` | `user_id (uuid)` | Preferencias sincronizadas (`gemini_model`, tiempos Pomodoro, `daily_goal_minutes`, `theme`, `exam_overrides jsonb`). **No incluye `gemini_api_key`**. |
 | `public.nexum_canvas_credentials` | `user_id (uuid)` | Credenciales privadas de Canvas LMS por usuario (`canvas_base_url`, `canvas_token` de 30 días, `canvas_token_expires_at`, `calendar_ics_url`). RLS estricto por `user_id`; nunca devuelto en texto plano al navegador ni incluido en backups JSON. |
 
 Todas las tablas cuentan con trigger `trg_nexum_*_updated_at` (`public.nexum_set_updated_at()`, `search_path = public`) y están añadidas a la publicación `supabase_realtime`.
@@ -80,3 +81,4 @@ Todas las tablas cuentan con trigger `trg_nexum_*_updated_at` (`public.nexum_set
 | 2027-01-01 | Integración UCAM & Canvas (`2027.01.01.6`) | Migración `0002_nexum_ucam_canvas_fields.sql` (`laurea_code`, `canvas_course_id`, `calendar_ics_url`, `guide_imported_at`, `canvas_module_id` y tabla privada `nexum_canvas_credentials` con RLS), Edge Function `nexum-ucam-proxy` (guías docentes de `laurea.ucam.edu` + cursos/módulos/PDFs/tareas/`.ics` de `canvas.ucam.edu`), catálogo oficial ADE Online 2026/27 (Plan en Extinción + 1º Nuevo Plan, 53 asignaturas) en `ucamCatalog.ts`, `UcamImporterModal.tsx`, `CanvasModulePicker.tsx` integrado en `TopicEditor`, botón de Guía Docente en `SubjectDetailPage`, configuración Canvas + `.ics` en `SettingsPage` y banner de renovación 30d en `DashboardPage`. | `tsc --noEmit`, `npm run build`, auditoría de seguridad Supabase (0 alertas en `nexum_*`), verificación CORS/401 en `nexum-ucam-proxy` y despliegue en GitHub Pages. |
 | 2027-01-01 | Horarios y Exámenes 26/27 (`2027.01.01.7`) | Catálogo completo de exámenes oficiales UCAM 2026/27 (`ucamExams2026.ts`: Parciales 1C/2C, Finales 1C/2C y Recuperación Julio con fecha, hora y aula exacta + asignación automática al importar), acción `laurea-schedule` en `nexum-ucam-proxy` (horarios semanales en vivo de 1º–4º desde Laurea PDS), nueva pantalla `SchedulePage.tsx` (`#/schedule`), pills de convocatorias oficiales en `SubjectDetailPage.tsx` y hora/aula en las tarjetas del Dashboard. | `tsc --noEmit`, `npm run build`, Edge Function v2 desplegada y publicación en GitHub Pages. |
 | 2027-01-01 | Calendario de Exámenes (`2027.01.01.8`) | Nuevo componente `ExamCalendarView.tsx` en `SchedulePage.tsx` con selector **Lista / Calendario**, 4 vistas de calendario (**Semanal**, **Mensual**, **Trimestral** y **Curso 26/27**), saltos rápidos por mes con exámenes, inclusión de exámenes manuales, filtro *Todo el curso* y panel de detalle interactivo para actualizar el planificador en 1 clic. | `tsc --noEmit`, `npm run build` con `VITE_BASE_PATH=/nexum/` y despliegue en GitHub Pages. |
+| 2027-01-01 | Edición de Exámenes (`2027.01.01.9`) | Migración aditiva `0003_nexum_exam_overrides.sql` (`exam_overrides jsonb` en `nexum_user_config`), sincronización Dexie + Supabase + backups JSON, nuevo modal `ExamEditModal.tsx` accesible al pinchar sobre cualquier examen en Lista o Calendario (Semanal, Mensual, detalle del día) para editar fecha, franja horaria, aula y nota de incidencia, restaurar dato oficial UCAM y propagar al planificador/Dashboard/SubjectDetailPage. | `tsc --noEmit`, `npm run build` con `VITE_BASE_PATH=/nexum/` y despliegue en GitHub Pages. |

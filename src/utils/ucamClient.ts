@@ -91,11 +91,13 @@ export async function applyOfficialExamDatesToSubjects(
   subjects: Subject[],
   now: Date = new Date()
 ): Promise<number> {
+  const cfg = await db.userConfig.get('default');
+  const overrides = cfg?.examOverrides;
   let updatedCount = 0;
   for (const subj of subjects) {
     const code = resolveSubjectLaureaCode(subj);
     if (!code) continue;
-    const nextExam = getNextOfficialExamSlot(code, now);
+    const nextExam = getNextOfficialExamSlot(code, now, overrides);
     if (!nextExam) continue;
 
     if (subj.examDate !== nextExam.slot.date || subj.laureaCode !== code) {

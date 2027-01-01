@@ -1,6 +1,6 @@
 import { matchCanvasCourseToCatalog } from './ucamCatalog';
 import { toLocalDateString } from '../utils/planner';
-import type { Subject } from '../types/study';
+import type { ExamOverride, Subject } from '../types/study';
 
 export type ExamCallKind = 'parcial' | 'final' | 'recuperacion';
 
@@ -8,6 +8,15 @@ export interface OfficialExamSlot {
   date: string; // YYYY-MM-DD
   time: string; // Ej: "11:00 - 14:00"
   room?: string; // Ej: "P8_0_A01"
+  note?: string; // Incidencia o aclaración editada por el usuario
+}
+
+export function getExamOverrideKey(laureaCode: string, kind: ExamCallKind): string {
+  return `${laureaCode}:${kind}`;
+}
+
+export function getCustomExamOverrideKey(subjectId: string): string {
+  return `custom:${subjectId}`;
 }
 
 export interface OfficialSubjectExamSchedule {
@@ -448,22 +457,56 @@ export function resolveSubjectLaureaCode(subject: Pick<Subject, 'laureaCode' | '
   return matched?.laureaCode ?? null;
 }
 
+function mergeSlotWithOverride(
+  laureaCode: string,
+  kind: ExamCallKind,
+  slot: OfficialExamSlot | undefined,
+  examOverrides?: Record<string, ExamOverride>
+): OfficialExamSlot | undefined {
+  if (!slot) return undefined;
+  const ov = examOverrides?.[getExamOverrideKey(laureaCode, kind)];
+  if (!ov) return slot;
+  return {
+    date: ov.date || slot.date,
+    time: ov.time || slot.time,
+    room: ov.room !== undefined ? ov.room || undefined : slot.room,
+    note: ov.note || undefined,
+  };
+}
+
 export function getOfficialExamSchedule(
-  laureaCode?: string | null
+  laureaCode?: string | null,
+  examOverrides?: Record<string, ExamOverride>
 ): OfficialSubjectExamSchedule | null {
   if (!laureaCode) return null;
-  return UCAM_EXAMS_2026_27[laureaCode] ?? null;
+  const base = UCAM_EXAMS_2026_27[laureaCode];
+  if (!base) return null;
+  if (!examOverrides || Object.keys(examOverrides).length === 0) return base;
+
+  return {
+    ...base,
+    parcial: mergeSlotWithOverride(laureaCode, 'parcial', base.parcial, examOverrides),
+    final: mergeSlotWithOverride(laureaCode, 'final', base.final, examOverrides),
+    recuperacion: mergeSlotWithOverride(
+      laureaCode,
+      'recuperacion',
+      base.recuperacion,
+      examOverrides
+    ),
+  };
 }
 
 /**
  * Devuelve la próxima convocatoria oficial futura (Parcial → Final → Recuperación).
+ * Respeta las correcciones manuales en `examOverrides` si existen.
  * Si todas son pasadas, devuelve la última disponible (Final o Recuperación).
  */
 export function getNextOfficialExamSlot(
   laureaCode?: string | null,
-  now: Date = new Date()
+  now: Date = new Date(),
+  examOverrides?: Record<string, ExamOverride>
 ): { kind: ExamCallKind; slot: OfficialExamSlot } | null {
-  const sched = getOfficialExamSchedule(laureaCode);
+  const sched = getOfficialExamSchedule(laureaCode, examOverrides);
   if (!sched) return null;
 
   const today = toLocalDateString(now);
@@ -479,23 +522,37 @@ export function getNextOfficialExamSlot(
 }
 
 /**
- * Busca el slot oficial que coincide con el `examDate` actual de una asignatura (para mostrar hora y aula).
+ * Busca el slot oficial (o personalizado editado) que coincide con el `examDate` actual de una asignatura (para mostrar hora y aula).
  */
 export function findMatchingOfficialSlot(
-  subject: Pick<Subject, 'laureaCode' | 'name' | 'code' | 'examDate'>
-): { kind: ExamCallKind; slot: OfficialExamSlot } | null {
+  subject: Pick<Subject, 'id' | 'laureaCode' | 'name' | 'code' | 'examDate'>,
+  examOverrides?: Record<string, ExamOverride>
+): { kind: ExamCallKind | 'custom'; slot: OfficialExamSlot } | null {
   const code = resolveSubjectLaureaCode(subject);
-  const sched = getOfficialExamSchedule(code);
-  if (!sched) return null;
+  const sched = getOfficialExamSchedule(code, examOverrides);
+  if (sched) {
+    if (sched.parcial?.date === subject.examDate) {
+      return { kind: 'parcial', slot: sched.parcial };
+    }
+    if (sched.final?.date === subject.examDate) {
+      return { kind: 'final', slot: sched.final };
+    }
+    if (sched.recuperacion?.date === subject.examDate) {
+      return { kind: 'recuperacion', slot: sched.recuperacion };
+    }
+  }
 
-  if (sched.parcial?.date === subject.examDate) {
-    return { kind: 'parcial', slot: sched.parcial };
-  }
-  if (sched.final?.date === subject.examDate) {
-    return { kind: 'final', slot: sched.final };
-  }
-  if (sched.recuperacion?.date === subject.examDate) {
-    return { kind: 'recuperacion', slot: sched.recuperacion };
+  const customOv = examOverrides?.[getCustomExamOverrideKey(subject.id)];
+  if (customOv && (!customOv.date || customOv.date === subject.examDate)) {
+    return {
+      kind: 'custom',
+      slot: {
+        date: customOv.date || subject.examDate,
+        time: customOv.time || 'Hora manual',
+        room: customOv.room || undefined,
+        note: customOv.note || undefined,
+      },
+    };
   }
   return null;
 }

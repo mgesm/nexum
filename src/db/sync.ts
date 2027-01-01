@@ -1,6 +1,7 @@
 import { useSyncExternalStore } from 'react';
 import type { RealtimeChannel } from '@supabase/supabase-js';
 import type {
+  ExamOverride,
   Flashcard,
   KeyFormula,
   StudyMode,
@@ -95,6 +96,7 @@ interface RemoteUserConfigRow {
   pomodoro_break_min: number;
   daily_goal_minutes: number;
   theme: 'dark' | 'light';
+  exam_overrides?: Record<string, ExamOverride> | null;
   updated_at: string;
 }
 
@@ -246,6 +248,7 @@ function toRemoteUserConfig(
     pomodoro_break_min: c.pomodoroBreakMin,
     daily_goal_minutes: c.dailyGoalMinutes,
     theme: c.theme,
+    exam_overrides: c.examOverrides ?? {},
   };
 }
 
@@ -257,6 +260,8 @@ function fromRemoteUserConfig(r: RemoteUserConfigRow): Omit<UserConfig, 'geminiA
     pomodoroBreakMin: r.pomodoro_break_min,
     dailyGoalMinutes: r.daily_goal_minutes,
     theme: r.theme,
+    examOverrides:
+      r.exam_overrides && typeof r.exam_overrides === 'object' ? r.exam_overrides : {},
     updatedAt: r.updated_at,
   };
 }

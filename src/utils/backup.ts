@@ -192,6 +192,9 @@ export async function parseAndValidateBackupFile(file: File): Promise<BackupPrev
         ? Math.round(incomingConfig.dailyGoalMinutes)
         : defaultSyncable.dailyGoalMinutes,
     theme: incomingConfig.theme === 'light' ? 'light' : 'dark',
+    examOverrides: isObject(incomingConfig.examOverrides)
+      ? (incomingConfig.examOverrides as UserConfig['examOverrides'])
+      : {},
     id: 'default',
   };
 

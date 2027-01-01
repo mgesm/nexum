@@ -256,7 +256,7 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
                 : `${daysLeft} días`;
 
               const urgentBadge = !isPastExam && daysLeft <= 7;
-              const officialMatch = findMatchingOfficialSlot(subject);
+              const officialMatch = findMatchingOfficialSlot(subject, userConfig.examOverrides);
 
               return (
                 <div

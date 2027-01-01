@@ -303,7 +303,11 @@ export const App: React.FC = () => {
                 </div>
               )
             ) : route.page === 'schedule' ? (
-              <SchedulePage subjects={subjects} onNavigate={navigate} />
+              <SchedulePage
+                subjects={subjects}
+                userConfig={userConfig}
+                onNavigate={navigate}
+              />
             ) : route.page === 'flashcards' ? (
               <FlashcardsPage
                 subjects={subjects}

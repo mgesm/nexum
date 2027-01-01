@@ -12,14 +12,19 @@ import {
   List,
   Loader2,
   MapPin,
+  Pencil,
   RefreshCw,
+  StickyNote,
 } from 'lucide-react';
 import {
   ExamCalendarView,
   type CalendarExamItem,
 } from '../components/schedule/ExamCalendarView';
+import { ExamEditModal } from '../components/schedule/ExamEditModal';
 import { UCAM_ADE_CATALOG } from '../data/ucamCatalog';
 import {
+  getCustomExamOverrideKey,
+  getExamOverrideKey,
   getOfficialExamSchedule,
   resolveSubjectLaureaCode,
   UCAM_EXAMS_2026_27,
@@ -28,8 +33,17 @@ import {
   type ExamCallKind,
   type OfficialExamSlot,
 } from '../data/ucamExams2026';
-import { saveSubject } from '../db/database';
-import type { AppRoute, LaureaScheduleSession, Subject } from '../types/study';
+import {
+  deleteExamOverride,
+  saveSubject,
+  upsertExamOverride,
+} from '../db/database';
+import type {
+  AppRoute,
+  LaureaScheduleSession,
+  Subject,
+  UserConfig,
+} from '../types/study';
 import { getDaysUntilExam, toLocalDateString } from '../utils/planner';
 import {
   applyOfficialExamDatesToSubjects,
@@ -38,6 +52,7 @@ import {
 
 interface SchedulePageProps {
   subjects: Subject[];
+  userConfig: UserConfig;
   onNavigate: (route: AppRoute) => void;
 }
 
@@ -79,6 +94,7 @@ function formatTimeRange(start: string, end: string): string {
 
 export const SchedulePage: React.FC<SchedulePageProps> = ({
   subjects,
+  userConfig,
   onNavigate,
 }) => {
   const [activeTab, setActiveTab] = useState<'exams' | 'timetable'>('exams');
@@ -87,6 +103,9 @@ export const SchedulePage: React.FC<SchedulePageProps> = ({
   const [examFilter, setExamFilter] = useState<ExamFilter>('upcoming');
   const [syncingDates, setSyncingDates] = useState(false);
   const [banner, setBanner] = useState<string | null>(null);
+  const [editingExam, setEditingExam] = useState<ExamRowItem | null>(null);
+
+  const examOverrides = userConfig.examOverrides ?? {};
 
   // Estado Horario Semanal Laurea
   const [weekStart, setWeekStart] = useState<string>(() =>
@@ -123,8 +142,18 @@ export const SchedulePage: React.FC<SchedulePageProps> = ({
       const name = linked?.name ?? catalog?.name ?? `Asignatura ${sched.laureaCode}`;
       const courseLabel = catalog?.course ?? `${sched.semester}C`;
 
-      const pushSlot = (kind: ExamCallKind, slot?: OfficialExamSlot) => {
-        if (!slot) return;
+      const pushSlot = (kind: ExamCallKind, officialSlot?: OfficialExamSlot) => {
+        if (!officialSlot) return;
+        const overrideKey = getExamOverrideKey(sched.laureaCode, kind);
+        const override = examOverrides[overrideKey];
+        const effectiveSlot: OfficialExamSlot = override
+          ? {
+              date: override.date || officialSlot.date,
+              time: override.time || officialSlot.time,
+              room: override.room !== undefined ? override.room || undefined : officialSlot.room,
+              note: override.note || undefined,
+            }
+          : officialSlot;
         const kindLabel =
           kind === 'parcial'
             ? `Parcial ${sched.semester}C`
@@ -133,14 +162,17 @@ export const SchedulePage: React.FC<SchedulePageProps> = ({
             : 'Recuperación';
         rows.push({
           key: `${sched.laureaCode}-${kind}`,
+          overrideKey,
           laureaCode: sched.laureaCode,
           subjectName: name,
           courseLabel,
           semester: sched.semester,
           kind,
           kindLabel,
-          slot,
-          daysLeft: getDaysUntilExam(slot.date, now),
+          slot: effectiveSlot,
+          officialSlot,
+          isEdited: Boolean(override),
+          daysLeft: getDaysUntilExam(effectiveSlot.date, now),
           linkedSubject: linked,
         });
       };
@@ -155,16 +187,26 @@ export const SchedulePage: React.FC<SchedulePageProps> = ({
       const code = resolveSubjectLaureaCode(subj);
       if (code && UCAM_EXAMS_2026_27[code]) continue;
       if (!subj.examDate) continue;
+      const overrideKey = getCustomExamOverrideKey(subj.id);
+      const override = examOverrides[overrideKey];
+      const effectiveDate = subj.examDate;
       rows.push({
         key: `custom-${subj.id}`,
+        overrideKey,
         laureaCode: '',
         subjectName: subj.name,
         courseLabel: subj.code || 'Manual',
         semester: 1,
         kind: 'custom',
         kindLabel: 'Personal',
-        slot: { date: subj.examDate, time: 'Hora manual' },
-        daysLeft: getDaysUntilExam(subj.examDate, now),
+        slot: {
+          date: effectiveDate,
+          time: override?.time || 'Hora manual',
+          room: override?.room || undefined,
+          note: override?.note || undefined,
+        },
+        isEdited: Boolean(override),
+        daysLeft: getDaysUntilExam(effectiveDate, now),
         linkedSubject: subj,
       });
     }
@@ -174,7 +216,7 @@ export const SchedulePage: React.FC<SchedulePageProps> = ({
       if (d !== 0) return d;
       return a.slot.time.localeCompare(b.slot.time);
     });
-  }, [catalogByCode, userSubjectByCode, subjects]);
+  }, [catalogByCode, userSubjectByCode, subjects, examOverrides]);
 
   const userScopedExamRows = useMemo(() => {
     if (!onlyMySubjects || (userSubjectByCode.size === 0 && !subjects.some((s) => Boolean(s.examDate)))) {
@@ -224,6 +266,61 @@ export const SchedulePage: React.FC<SchedulePageProps> = ({
       `Planificador actualizado: ${row.linkedSubject.name} apunta ahora a ${row.kindLabel} (${row.slot.date}).`
     );
     window.setTimeout(() => setBanner(null), 4000);
+  };
+
+  const handleSaveExamEdit = async (
+    exam: ExamRowItem,
+    values: {
+      date: string;
+      time: string;
+      room: string;
+      note: string;
+      syncToPlanner: boolean;
+    }
+  ) => {
+    await upsertExamOverride(exam.overrideKey, {
+      date: values.date,
+      time: values.time,
+      room: values.room || undefined,
+      note: values.note || undefined,
+    });
+
+    if (exam.linkedSubject && (values.syncToPlanner || exam.kind === 'custom')) {
+      await saveSubject({
+        ...exam.linkedSubject,
+        laureaCode: exam.linkedSubject.laureaCode || exam.laureaCode || undefined,
+        examDate: values.date,
+      });
+    }
+
+    setBanner(
+      `Examen actualizado (${exam.subjectName} · ${values.date}${
+        values.room ? ` · Aula ${values.room}` : ''
+      }) y sincronizado.`
+    );
+    window.setTimeout(() => setBanner(null), 5000);
+  };
+
+  const handleRestoreOfficialExam = async (exam: ExamRowItem) => {
+    await deleteExamOverride(exam.overrideKey);
+
+    if (
+      exam.linkedSubject &&
+      exam.officialSlot &&
+      exam.linkedSubject.examDate === exam.slot.date
+    ) {
+      await saveSubject({
+        ...exam.linkedSubject,
+        examDate: exam.officialSlot.date,
+      });
+    }
+
+    setBanner(
+      `Restaurada la fecha oficial UCAM para ${exam.subjectName} (${
+        exam.officialSlot?.date ?? ''
+      }).`
+    );
+    window.setTimeout(() => setBanner(null), 5000);
   };
 
   // Cargar horario semanal en vivo desde Laurea PDS
@@ -451,6 +548,7 @@ export const SchedulePage: React.FC<SchedulePageProps> = ({
               onShowAllCourse={() => setExamFilter('all')}
               onNavigate={onNavigate}
               onUseExamForSubject={handleUseExamForSubject}
+              onEditExam={setEditingExam}
             />
           ) : filteredExamRows.length === 0 ? (
             <div className="rounded-xl border border-dashed border-[#E4E4E7] dark:border-[#27272A] bg-white dark:bg-[#18181B] p-8 text-center text-xs text-zinc-500">
@@ -465,7 +563,16 @@ export const SchedulePage: React.FC<SchedulePageProps> = ({
                 return (
                   <div
                     key={row.key}
-                    className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                    onClick={() => setEditingExam(row)}
+                    role="button"
+                    tabIndex={0}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault();
+                        setEditingExam(row);
+                      }
+                    }}
+                    className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 hover:bg-zinc-50 dark:hover:bg-zinc-900/50 transition-colors cursor-pointer"
                   >
                     <div className="flex items-start gap-3 min-w-0">
                       <span
@@ -479,13 +586,14 @@ export const SchedulePage: React.FC<SchedulePageProps> = ({
                           {row.linkedSubject ? (
                             <button
                               type="button"
-                              onClick={() =>
+                              onClick={(e) => {
+                                e.stopPropagation();
                                 onNavigate({
                                   page: 'subject',
                                   subjectId: row.linkedSubject!.id,
                                   tab: 'syllabus',
-                                })
-                              }
+                                });
+                              }}
                               className="text-sm font-semibold hover:text-blue-600 dark:hover:text-blue-400 text-left"
                             >
                               {row.subjectName}
@@ -509,6 +617,11 @@ export const SchedulePage: React.FC<SchedulePageProps> = ({
                           >
                             {row.kindLabel}
                           </span>
+                          {row.isEdited && (
+                            <span className="px-1.5 py-0.5 rounded-md text-[10px] font-semibold bg-amber-500/15 text-amber-700 dark:text-amber-300 border border-amber-500/30">
+                              Editado
+                            </span>
+                          )}
                           <span className="text-[11px] text-zinc-400">
                             {row.courseLabel}
                           </span>
@@ -529,10 +642,17 @@ export const SchedulePage: React.FC<SchedulePageProps> = ({
                             </span>
                           )}
                         </div>
+
+                        {row.slot.note && (
+                          <p className="mt-1 inline-flex items-center gap-1 text-[11px] text-amber-700 dark:text-amber-400">
+                            <StickyNote className="w-3 h-3 shrink-0" />
+                            <span>{row.slot.note}</span>
+                          </p>
+                        )}
                       </div>
                     </div>
 
-                    <div className="flex items-center justify-between sm:justify-end gap-2.5 shrink-0 pl-5 sm:pl-0">
+                    <div className="flex items-center justify-between sm:justify-end gap-2 shrink-0 pl-5 sm:pl-0">
                       <span
                         className={`text-xs font-mono font-semibold px-2 py-0.5 rounded-md tabular-nums ${
                           row.daysLeft < 0
@@ -549,6 +669,19 @@ export const SchedulePage: React.FC<SchedulePageProps> = ({
                           : `en ${row.daysLeft}d`}
                       </span>
 
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setEditingExam(row);
+                        }}
+                        title="Editar fecha, hora o aula"
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-medium border border-[#E4E4E7] dark:border-[#27272A] hover:bg-zinc-100 dark:hover:bg-zinc-800 transition-colors"
+                      >
+                        <Pencil className="w-3 h-3" />
+                        <span>Editar</span>
+                      </button>
+
                       {row.linkedSubject &&
                         (isActiveInPlanner ? (
                           <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-medium bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20">
@@ -558,7 +691,10 @@ export const SchedulePage: React.FC<SchedulePageProps> = ({
                         ) : (
                           <button
                             type="button"
-                            onClick={() => void handleUseExamForSubject(row)}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              void handleUseExamForSubject(row);
+                            }}
                             className="px-2.5 py-1 rounded-lg text-[11px] font-medium border border-[#E4E4E7] dark:border-[#27272A] hover:bg-zinc-100 dark:hover:bg-zinc-800 transition-colors"
                           >
                             Usar en planificador
@@ -775,6 +911,13 @@ export const SchedulePage: React.FC<SchedulePageProps> = ({
           </div>
         </div>
       )}
+
+      <ExamEditModal
+        exam={editingExam}
+        onClose={() => setEditingExam(null)}
+        onSave={handleSaveExamEdit}
+        onRestoreOfficial={handleRestoreOfficialExam}
+      />
     </div>
   );
 };

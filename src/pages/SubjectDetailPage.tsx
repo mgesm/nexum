@@ -123,13 +123,13 @@ export const SubjectDetailPage: React.FC<SubjectDetailPageProps> = ({
   }, [subject.laureaCode, subject.name, subject.code]);
 
   const officialSchedule = useMemo(
-    () => getOfficialExamSchedule(detectedLaureaCode),
-    [detectedLaureaCode]
+    () => getOfficialExamSchedule(detectedLaureaCode, userConfig.examOverrides),
+    [detectedLaureaCode, userConfig.examOverrides]
   );
 
   const matchingOfficialSlot = useMemo(
-    () => findMatchingOfficialSlot(subject),
-    [subject]
+    () => findMatchingOfficialSlot(subject, userConfig.examOverrides),
+    [subject, userConfig.examOverrides]
   );
 
   const handleSelectOfficialExamDate = async (date: string) => {

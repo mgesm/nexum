@@ -1,6 +1,7 @@
 import Dexie, { type Table } from 'dexie';
 import { useLiveQuery } from 'dexie-react-hooks';
 import type {
+  ExamOverride,
   Flashcard,
   LocalSecretEntry,
   StudySession,
@@ -20,6 +21,7 @@ export const DEFAULT_USER_CONFIG: UserConfig = {
   pomodoroBreakMin: 10,
   dailyGoalMinutes: 180,
   theme: 'dark',
+  examOverrides: {},
 };
 
 export class NexumDB extends Dexie {
@@ -277,6 +279,54 @@ export async function saveUserConfig(patch: Partial<UserConfig>): Promise<void> 
     });
     notifySync();
   }
+}
+
+export async function upsertExamOverride(
+  overrideKey: string,
+  override: ExamOverride
+): Promise<void> {
+  const nowIso = new Date().toISOString();
+  await db.transaction('rw', db.userConfig, db.syncQueue, async () => {
+    const current = await db.userConfig.get('default');
+    const { geminiApiKey: _ignored, ...defaultSyncable } = DEFAULT_USER_CONFIG;
+    const prevMap = current?.examOverrides ?? {};
+    const updated = {
+      ...defaultSyncable,
+      ...current,
+      examOverrides: {
+        ...prevMap,
+        [overrideKey]: {
+          ...override,
+          updatedAt: nowIso,
+        },
+      },
+      id: 'default' as const,
+      updatedAt: nowIso,
+    };
+    await db.userConfig.put(updated);
+    await enqueueSyncItem('userConfig', 'default', nowIso);
+  });
+  notifySync();
+}
+
+export async function deleteExamOverride(overrideKey: string): Promise<void> {
+  const nowIso = new Date().toISOString();
+  await db.transaction('rw', db.userConfig, db.syncQueue, async () => {
+    const current = await db.userConfig.get('default');
+    const { geminiApiKey: _ignored, ...defaultSyncable } = DEFAULT_USER_CONFIG;
+    const nextMap = { ...(current?.examOverrides ?? {}) };
+    delete nextMap[overrideKey];
+    const updated = {
+      ...defaultSyncable,
+      ...current,
+      examOverrides: nextMap,
+      id: 'default' as const,
+      updatedAt: nowIso,
+    };
+    await db.userConfig.put(updated);
+    await enqueueSyncItem('userConfig', 'default', nowIso);
+  });
+  notifySync();
 }
 
 // --- Hooks Reactivos (filtrando borrados lógicos) ---

@@ -1,5 +1,5 @@
-export const APP_VERSION = '2027.01.01.8';
-export const APP_PUBLISHED_AT = '2027-01-01 18:02 CET';
+export const APP_VERSION = '2027.01.01.9';
+export const APP_PUBLISHED_AT = '2027-01-01 18:10 CET';
 
 export type SubjectType = 'quantitative' | 'theoretical';
 export type TopicStatus = 'not_started' | 'reading' | 'reviewing' | 'mastered';
@@ -77,6 +77,14 @@ export interface StudySession {
   deletedAt?: string | null;
 }
 
+export interface ExamOverride {
+  date: string;       // YYYY-MM-DD
+  time: string;       // Ej: "11:00 - 14:00"
+  room?: string;      // Ej: "P8_1_A02"
+  note?: string;      // Motivo o incidencia
+  updatedAt?: string; // ISO
+}
+
 export interface UserConfig {
   id: 'default';
   geminiApiKey: string;          // Guardada solo en local (IndexedDB localSecrets)
@@ -85,6 +93,7 @@ export interface UserConfig {
   pomodoroBreakMin: number;      // Default: 10
   dailyGoalMinutes: number;      // Default: 180
   theme: 'dark' | 'light';
+  examOverrides?: Record<string, ExamOverride>;
   updatedAt?: string;
 }
 
