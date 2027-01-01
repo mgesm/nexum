@@ -20,6 +20,8 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
+import { CheatSheetView } from '../components/subjects/CheatSheetView';
+import { TopicEditor } from '../components/subjects/TopicEditor';
 import { saveTopic, softDeleteTopic } from '../db/database';
 import type {
   AppRoute,
@@ -28,6 +30,7 @@ import type {
   SubjectDetailTab,
   Topic,
   TopicStatus,
+  UserConfig,
 } from '../types/study';
 import {
   calculateSubjectProgress,
@@ -40,6 +43,7 @@ interface SubjectDetailPageProps {
   subject: Subject;
   topics: Topic[];
   flashcards: Flashcard[];
+  userConfig: UserConfig;
   activeTab: SubjectDetailTab;
   selectedTopicId?: string;
   onNavigate: (route: AppRoute) => void;
@@ -86,6 +90,7 @@ export const SubjectDetailPage: React.FC<SubjectDetailPageProps> = ({
   subject,
   topics,
   flashcards,
+  userConfig,
   activeTab,
   selectedTopicId,
   onNavigate,
@@ -265,8 +270,8 @@ export const SubjectDetailPage: React.FC<SubjectDetailPageProps> = ({
 
   return (
     <div className="space-y-6">
-      {/* Cabecera de asignatura */}
-      <div className="space-y-4">
+      {/* Cabecera de asignatura (no-print para que el Cheat Sheet salga limpio en papel) */}
+      <div className="no-print space-y-4">
         <button
           type="button"
           onClick={() => onNavigate({ page: 'dashboard' })}
@@ -365,7 +370,7 @@ export const SubjectDetailPage: React.FC<SubjectDetailPageProps> = ({
       </div>
 
       {/* Pestañas internas */}
-      <div className="flex items-center gap-1 border-b border-[#E4E4E7] dark:border-[#27272A] overflow-x-auto">
+      <div className="no-print flex items-center gap-1 border-b border-[#E4E4E7] dark:border-[#27272A] overflow-x-auto">
         {tabs.map((tab) => {
           const Icon = tab.icon;
           const isActive = activeTab === tab.id;
@@ -698,75 +703,22 @@ export const SubjectDetailPage: React.FC<SubjectDetailPageProps> = ({
       )}
 
       {activeTab === 'editor' && (
-        <div className="rounded-xl border border-[#E4E4E7] dark:border-[#27272A] bg-white dark:bg-[#18181B] p-6 space-y-4">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div>
-              <h2 className="text-sm font-semibold">Editor de Tema (Fase 3)</h2>
-              <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-0.5">
-                El editor dividido Markdown + KaTeX en vivo, extractor de PDF (`pdfjs-dist`) y generador IA con Gemini se activan en la Fase 3.
-              </p>
-            </div>
-            {orderedTopics.length > 0 && (
-              <select
-                value={currentEditorTopic?.id ?? ''}
-                onChange={(e) => handleSwitchTab('editor', e.target.value)}
-                className="px-3 py-1.5 text-xs rounded-lg border border-[#E4E4E7] dark:border-[#27272A] bg-[#FAFAFA] dark:bg-[#09090B]"
-              >
-                {orderedTopics.map((t) => (
-                  <option key={t.id} value={t.id}>
-                    {t.title}
-                  </option>
-                ))}
-              </select>
-            )}
-          </div>
-
-          {currentEditorTopic ? (
-            <pre className="p-4 rounded-xl border border-[#E4E4E7] dark:border-[#27272A] bg-[#FAFAFA] dark:bg-[#09090B] text-xs font-mono whitespace-pre-wrap overflow-x-auto text-zinc-700 dark:text-zinc-300 max-h-96 overflow-y-auto">
-              {currentEditorTopic.summaryMarkdown || 'Este tema aún no tiene apuntes.'}
-            </pre>
-          ) : (
-            <p className="text-xs text-zinc-500">Crea un tema en la pestaña Temario primero.</p>
-          )}
-        </div>
+        <TopicEditor
+          subject={subject}
+          topics={orderedTopics}
+          activeTopic={currentEditorTopic}
+          userConfig={userConfig}
+          onSelectTopic={(topicId) => handleSwitchTab('editor', topicId)}
+          onNavigate={onNavigate}
+        />
       )}
 
       {activeTab === 'cheatsheet' && (
-        <div className="rounded-xl border border-[#E4E4E7] dark:border-[#27272A] bg-white dark:bg-[#18181B] p-6 space-y-4">
-          <div>
-            <h2 className="text-sm font-semibold">
-              Formulario Rápido — {allFormulas.length}{' '}
-              {allFormulas.length === 1 ? 'fórmula recopilada' : 'fórmulas recopiladas'}
-            </h2>
-            <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-0.5">
-              En la Fase 3 se renderizará cada expresión con KaTeX y vista imprimible (`@media print`).
-            </p>
-          </div>
-
-          {allFormulas.length === 0 ? (
-            <p className="text-xs text-zinc-500">
-              No hay fórmulas registradas en los temas de esta asignatura todavía.
-            </p>
-          ) : (
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-              {allFormulas.map(({ topicTitle, formula }) => (
-                <div
-                  key={formula.id}
-                  className="rounded-xl border border-[#E4E4E7] dark:border-[#27272A] bg-[#FAFAFA] dark:bg-[#09090B] p-4 space-y-1.5"
-                >
-                  <p className="text-[11px] text-zinc-400 truncate">{topicTitle}</p>
-                  <p className="text-sm font-semibold">{formula.name}</p>
-                  <code className="block text-xs font-mono text-blue-600 dark:text-blue-400 break-all">
-                    {formula.latex}
-                  </code>
-                  {formula.notes && (
-                    <p className="text-xs text-zinc-500 dark:text-zinc-400">{formula.notes}</p>
-                  )}
-                </div>
-              ))}
-            </div>
-          )}
-        </div>
+        <CheatSheetView
+          subject={subject}
+          topics={orderedTopics}
+          onGoToEditor={(topicId) => handleSwitchTab('editor', topicId)}
+        />
       )}
     </div>
   );

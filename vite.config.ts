@@ -15,6 +15,14 @@ export default defineConfig({
         manualChunks: {
           'vendor-react': ['react', 'react-dom'],
           'vendor-data': ['dexie', 'dexie-react-hooks', '@supabase/supabase-js'],
+          'vendor-markdown': [
+            'katex',
+            'react-markdown',
+            'remark-gfm',
+            'remark-math',
+            'rehype-katex',
+          ],
+          'vendor-pdf': ['pdfjs-dist'],
         },
       },
     },

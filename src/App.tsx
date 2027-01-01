@@ -227,6 +227,7 @@ export const App: React.FC = () => {
                 subject={activeSubject}
                 topics={activeSubjectTopics}
                 flashcards={activeSubjectCards}
+                userConfig={userConfig}
                 activeTab={route.tab}
                 selectedTopicId={route.topicId}
                 onNavigate={navigate}
