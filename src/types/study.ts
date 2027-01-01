@@ -1,5 +1,5 @@
-export const APP_VERSION = '2027.01.01.5';
-export const APP_PUBLISHED_AT = '2027-01-01 17:19 CET';
+export const APP_VERSION = '2027.01.01.6';
+export const APP_PUBLISHED_AT = '2027-01-01 17:45 CET';
 
 export type SubjectType = 'quantitative' | 'theoretical';
 export type TopicStatus = 'not_started' | 'reading' | 'reviewing' | 'mastered';
@@ -27,6 +27,7 @@ export interface Topic {
   summaryMarkdown: string;       // Soporta Markdown + $...$ y $$...$$
   keyFormulas: KeyFormula[];
   subTasks: SubTask[];
+  canvasModuleId?: string;
   updatedAt?: string;
   deletedAt?: string | null;
 }
@@ -40,6 +41,10 @@ export interface Subject {
   examDate: string;              // YYYY-MM-DD
   examWeightPercent: number;     // Ej: 60
   createdAt: string;
+  laureaCode?: string;           // Ej: "11918" (Guía docente Laurea UCAM)
+  canvasCourseId?: string;       // Ej: "21675" (Curso en canvas.ucam.edu)
+  calendarIcsUrl?: string;       // Feed iCalendar .ics del curso
+  guideImportedAt?: string | null;
   updatedAt?: string;
   deletedAt?: string | null;
 }
@@ -126,3 +131,73 @@ export type AppRoute =
   | { page: 'flashcards'; subjectId?: string }
   | { page: 'analytics' }
   | { page: 'settings' };
+
+// --- Tipos UCAM Laurea & Canvas LMS ---
+
+export interface ParsedLaureaTopic {
+  order: number;
+  title: string;
+  subItems: string[];
+}
+
+export interface ParsedLaureaGuide {
+  laureaCode: string;
+  academicYear: number;
+  title: string;
+  examWeightPercent: number;
+  evaluationSummary: string;
+  topics: ParsedLaureaTopic[];
+  bibliography: string[];
+  sourceUrl: string;
+}
+
+export interface CanvasCredentialsStatus {
+  configured: boolean;
+  tokenPreview: string | null;
+  expiresAt: string | null;
+  icsUrl: string | null;
+  baseUrl: string;
+  updatedAt?: string | null;
+}
+
+export interface CanvasCourse {
+  id: string;
+  name: string;
+  courseCode: string;
+  termName: string;
+  calendarIcs: string | null;
+  isInstitutional: boolean;
+}
+
+export interface CanvasModuleItem {
+  id: string;
+  title: string;
+  type: 'File' | 'Page' | 'Assignment' | 'ExternalUrl' | string;
+  fileId?: string;
+  isPdf?: boolean;
+  htmlUrl: string | null;
+  externalUrl: string | null;
+}
+
+export interface CanvasModule {
+  id: string;
+  name: string;
+  position: number;
+  items: CanvasModuleItem[];
+}
+
+export interface CanvasAssignment {
+  id: string;
+  name: string;
+  dueAt: string | null;
+  pointsPossible: number | null;
+  htmlUrl: string | null;
+}
+
+export interface ParsedIcsEvent {
+  uid: string;
+  summary: string;
+  startDate: string;
+  startIso: string;
+  description?: string;
+}

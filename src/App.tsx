@@ -12,6 +12,7 @@ import { MobileNav } from './components/layout/MobileNav';
 import { Sidebar } from './components/layout/Sidebar';
 import { SubjectModal } from './components/subjects/SubjectModal';
 import { ZenModeOverlay } from './components/timer/ZenModeOverlay';
+import { UcamImporterModal } from './components/ucam/UcamImporterModal';
 import { formatTimerClock, TimerProvider, useTimer } from './context/TimerContext';
 import {
   applyThemeToDom,
@@ -35,7 +36,8 @@ import { DashboardPage } from './pages/DashboardPage';
 import { FlashcardsPage } from './pages/FlashcardsPage';
 import { SettingsPage } from './pages/SettingsPage';
 import { SubjectDetailPage } from './pages/SubjectDetailPage';
-import type { Subject } from './types/study';
+import type { CanvasCredentialsStatus, Subject } from './types/study';
+import { getCanvasStatus } from './utils/ucamClient';
 
 const MobileTimerPill: React.FC = () => {
   const timer = useTimer();
@@ -59,9 +61,12 @@ export const App: React.FC = () => {
   const [authChecking, setAuthChecking] = useState(true);
   const [syncBootstrapping, setSyncBootstrapping] = useState(false);
 
-  // Estado del modal CRUD de asignaturas
+  // Estado del modal CRUD de asignaturas e importador UCAM/Canvas
   const [subjectModalOpen, setSubjectModalOpen] = useState(false);
   const [editingSubject, setEditingSubject] = useState<Subject | null>(null);
+  const [ucamImporterOpen, setUcamImporterOpen] = useState(false);
+  const [ucamImporterTab, setUcamImporterTab] = useState<'catalog' | 'canvas'>('catalog');
+  const [canvasStatus, setCanvasStatus] = useState<CanvasCredentialsStatus | null>(null);
 
   const { route, navigate } = useHashRoute();
   const subjects = useActiveSubjects() ?? [];
@@ -124,10 +129,24 @@ export const App: React.FC = () => {
         setSyncBootstrapping(false);
       }
     });
+    if (session?.access_token && navigator.onLine) {
+      void getCanvasStatus()
+        .then((status) => {
+          if (!cancelled) setCanvasStatus(status);
+        })
+        .catch(() => {
+          // silencioso si no hay conexión
+        });
+    }
     return () => {
       cancelled = true;
     };
-  }, [effectiveUserId]);
+  }, [effectiveUserId, session?.access_token]);
+
+  const handleOpenUcamImporter = (tab: 'catalog' | 'canvas' = 'catalog') => {
+    setUcamImporterTab(tab);
+    setUcamImporterOpen(true);
+  };
 
   const handleToggleTheme = () => {
     const nextTheme = userConfig.theme === 'dark' ? 'light' : 'dark';
@@ -236,9 +255,11 @@ export const App: React.FC = () => {
                 flashcards={flashcards}
                 studySessions={studySessions}
                 userConfig={userConfig}
+                canvasStatus={canvasStatus}
                 onNavigate={navigate}
                 onCreateSubject={handleOpenCreateSubject}
                 onEditSubject={handleOpenEditSubject}
+                onOpenUcamImporter={handleOpenUcamImporter}
               />
             ) : route.page === 'subject' ? (
               activeSubject ? (
@@ -286,6 +307,9 @@ export const App: React.FC = () => {
                 userConfig={userConfig}
                 syncState={syncState}
                 userEmail={session?.user.email}
+                canvasStatus={canvasStatus}
+                onCanvasStatusUpdated={setCanvasStatus}
+                onOpenUcamImporter={handleOpenUcamImporter}
               />
             )}
           </main>
@@ -314,6 +338,14 @@ export const App: React.FC = () => {
               navigate({ page: 'dashboard' });
             }
           }}
+        />
+
+        <UcamImporterModal
+          isOpen={ucamImporterOpen}
+          existingSubjects={subjects}
+          initialTab={ucamImporterTab}
+          onClose={() => setUcamImporterOpen(false)}
+          onNavigate={navigate}
         />
       </div>
     </TimerProvider>

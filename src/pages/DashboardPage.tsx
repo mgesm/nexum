@@ -5,7 +5,9 @@ import {
   Calendar,
   CheckCircle2,
   Clock,
+  ExternalLink,
   Flame,
+  GraduationCap,
   Layers,
   Maximize2,
   Pause,
@@ -19,6 +21,7 @@ import {
 import { formatTimerClock, useTimer } from '../context/TimerContext';
 import type {
   AppRoute,
+  CanvasCredentialsStatus,
   Flashcard,
   StudySession,
   Subject,
@@ -31,6 +34,7 @@ import {
   getDailyStudyPlan,
   getTodayStudiedMinutes,
 } from '../utils/planner';
+import { getTokenDaysRemaining } from '../utils/ucamClient';
 
 interface DashboardPageProps {
   subjects: Subject[];
@@ -38,9 +42,11 @@ interface DashboardPageProps {
   flashcards: Flashcard[];
   studySessions: StudySession[];
   userConfig: UserConfig;
+  canvasStatus: CanvasCredentialsStatus | null;
   onNavigate: (route: AppRoute) => void;
   onCreateSubject: () => void;
   onEditSubject: (subject: Subject) => void;
+  onOpenUcamImporter: (tab?: 'catalog' | 'canvas') => void;
 }
 
 function formatExamDateShort(dateStr: string): string {
@@ -58,10 +64,15 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
   flashcards,
   studySessions,
   userConfig,
+  canvasStatus,
   onNavigate,
   onCreateSubject,
   onEditSubject,
+  onOpenUcamImporter,
 }) => {
+  const tokenDaysLeft = getTokenDaysRemaining(canvasStatus?.expiresAt ?? null);
+  const showCanvasRenewalBanner =
+    Boolean(canvasStatus?.configured) && tokenDaysLeft !== null && tokenDaysLeft <= 5;
   const now = useMemo(() => new Date(), [subjects.length, topics.length, studySessions.length]);
 
   const plan = useMemo(
@@ -88,6 +99,40 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
 
   return (
     <div className="space-y-8">
+      {/* Banner proactivo de renovación del token de 30 días de Canvas */}
+      {showCanvasRenewalBanner && (
+        <div className="rounded-xl border border-amber-500/40 bg-amber-500/10 px-4 py-3 flex flex-wrap items-center justify-between gap-3 text-xs text-amber-800 dark:text-amber-300">
+          <div className="flex items-center gap-2">
+            <AlertTriangle className="w-4 h-4 shrink-0" />
+            <span>
+              {tokenDaysLeft !== null && tokenDaysLeft <= 0
+                ? 'Tu token de Canvas UCAM (30 días) ha caducado. Renuévalo para descargar nuevos PDFs o módulos.'
+                : `Tu token de Canvas UCAM caduca en ${tokenDaysLeft} ${
+                    tokenDaysLeft === 1 ? 'día' : 'días'
+                  }.`}
+            </span>
+          </div>
+          <div className="flex items-center gap-2">
+            <a
+              href="https://canvas.ucam.edu/profile/settings"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-amber-600 text-white hover:bg-amber-700 font-medium"
+            >
+              <span>Generar en Canvas</span>
+              <ExternalLink className="w-3 h-3" />
+            </a>
+            <button
+              type="button"
+              onClick={() => onNavigate({ page: 'settings' })}
+              className="px-2.5 py-1.5 rounded-lg border border-amber-500/40 hover:bg-amber-500/15 font-medium"
+            >
+              Pegar en Ajustes
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* 1. Cabecera: Saludo contextual + Racha + Objetivo Diario */}
       <section className="flex flex-col gap-5">
         <div className="flex flex-wrap items-start justify-between gap-4">
@@ -110,6 +155,17 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
                 {streakDays} {streakDays === 1 ? 'día' : 'días'} en racha
               </span>
             </div>
+
+            <button
+              type="button"
+              onClick={() =>
+                onOpenUcamImporter(canvasStatus?.configured ? 'canvas' : 'catalog')
+              }
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium border border-blue-500/30 bg-blue-500/10 text-blue-600 dark:text-blue-400 hover:bg-blue-500/15 transition-colors"
+            >
+              <GraduationCap className="w-3.5 h-3.5" />
+              <span>Importar UCAM</span>
+            </button>
 
             <button
               type="button"

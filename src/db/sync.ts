@@ -36,6 +36,10 @@ interface RemoteSubjectRow {
   exam_date: string;
   exam_weight_percent: number | string;
   created_at: string;
+  laurea_code?: string | null;
+  canvas_course_id?: string | null;
+  calendar_ics_url?: string | null;
+  guide_imported_at?: string | null;
   updated_at: string;
   deleted_at: string | null;
 }
@@ -51,6 +55,7 @@ interface RemoteTopicRow {
   summary_markdown: string;
   key_formulas: KeyFormula[] | null;
   sub_tasks: SubTask[] | null;
+  canvas_module_id?: string | null;
   updated_at: string;
   deleted_at: string | null;
 }
@@ -106,6 +111,10 @@ function toRemoteSubject(s: Subject, userId: string): Omit<RemoteSubjectRow, 'up
     exam_date: s.examDate,
     exam_weight_percent: s.examWeightPercent,
     created_at: s.createdAt,
+    laurea_code: s.laureaCode ?? null,
+    canvas_course_id: s.canvasCourseId ?? null,
+    calendar_ics_url: s.calendarIcsUrl ?? null,
+    guide_imported_at: s.guideImportedAt ?? null,
     deleted_at: s.deletedAt ?? null,
   };
 }
@@ -120,6 +129,10 @@ function fromRemoteSubject(r: RemoteSubjectRow): Subject {
     examDate: r.exam_date,
     examWeightPercent: Number(r.exam_weight_percent),
     createdAt: r.created_at,
+    laureaCode: r.laurea_code ?? undefined,
+    canvasCourseId: r.canvas_course_id ?? undefined,
+    calendarIcsUrl: r.calendar_ics_url ?? undefined,
+    guideImportedAt: r.guide_imported_at ?? null,
     updatedAt: r.updated_at,
     deletedAt: r.deleted_at,
   };
@@ -137,6 +150,7 @@ function toRemoteTopic(t: Topic, userId: string): Omit<RemoteTopicRow, 'updated_
     summary_markdown: t.summaryMarkdown,
     key_formulas: t.keyFormulas ?? [],
     sub_tasks: t.subTasks ?? [],
+    canvas_module_id: t.canvasModuleId ?? null,
     deleted_at: t.deletedAt ?? null,
   };
 }
@@ -152,6 +166,7 @@ function fromRemoteTopic(r: RemoteTopicRow): Topic {
     summaryMarkdown: r.summary_markdown,
     keyFormulas: Array.isArray(r.key_formulas) ? r.key_formulas : [],
     subTasks: Array.isArray(r.sub_tasks) ? r.sub_tasks : [],
+    canvasModuleId: r.canvas_module_id ?? undefined,
     updatedAt: r.updated_at,
     deletedAt: r.deleted_at,
   };

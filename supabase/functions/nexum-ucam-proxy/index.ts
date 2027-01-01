@@ -1,0 +1,930 @@
+import "jsr:@supabase/functions-js/edge-runtime.d.ts";
+import { createClient } from "npm:@supabase/supabase-js@2.49.1";
+
+const ALLOWED_ORIGINS = new Set([
+  "https://mgesm.github.io",
+  "http://localhost:5173",
+  "http://127.0.0.1:5173",
+  "http://localhost:4173",
+  "http://127.0.0.1:4173",
+]);
+
+const ALLOWED_CANVAS_HOSTS = [
+  "canvas.ucam.edu",
+  "cv.ucam.edu",
+];
+
+const MAX_PDF_BYTES = 20 * 1024 * 1024; // 20 MB
+
+function getCorsHeaders(origin: string | null): Record<string, string> {
+  const allowedOrigin =
+    origin && ALLOWED_ORIGINS.has(origin) ? origin : "https://mgesm.github.io";
+  return {
+    "Access-Control-Allow-Origin": allowedOrigin,
+    "Access-Control-Allow-Headers":
+      "authorization, x-client-info, apikey, content-type",
+    "Access-Control-Allow-Methods": "POST, OPTIONS",
+    "Vary": "Origin",
+  };
+}
+
+function jsonResponse(
+  body: unknown,
+  status: number,
+  corsHeaders: Record<string, string>
+): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: {
+      ...corsHeaders,
+      "Content-Type": "application/json; charset=utf-8",
+    },
+  });
+}
+
+function isAllowedCanvasUrl(rawUrl: string): boolean {
+  try {
+    const parsed = new URL(rawUrl);
+    if (parsed.protocol !== "https:") return false;
+    const host = parsed.hostname.toLowerCase();
+    return (
+      ALLOWED_CANVAS_HOSTS.includes(host) ||
+      host.endsWith(".instructure.com") ||
+      host.endsWith(".canvaslms.com")
+    );
+  } catch {
+    return false;
+  }
+}
+
+function sanitizeCanvasBaseUrl(raw?: string | null): string {
+  const candidate = (raw || "https://canvas.ucam.edu").trim().replace(/\/+$/, "");
+  if (!isAllowedCanvasUrl(candidate)) {
+    return "https://canvas.ucam.edu";
+  }
+  return candidate;
+}
+
+function buildTokenPreview(token: string | null | undefined): string | null {
+  if (!token) return null;
+  const trimmed = token.trim();
+  if (trimmed.length <= 10) return "••••••••";
+  return `${trimmed.slice(0, 6)}••••${trimmed.slice(-4)}`;
+}
+
+// --- Decodificación y parseo limpio de HTML Laurea ---
+
+const NAMED_ENTITIES: Record<string, string> = {
+  nbsp: " ",
+  amp: "&",
+  lt: "<",
+  gt: ">",
+  quot: '"',
+  apos: "'",
+  aacute: "á",
+  eacute: "é",
+  iacute: "í",
+  oacute: "ó",
+  uacute: "ú",
+  Aacute: "Á",
+  Eacute: "É",
+  Iacute: "Í",
+  Oacute: "Ó",
+  Uacute: "Ú",
+  ntilde: "ñ",
+  Ntilde: "Ñ",
+  uuml: "ü",
+  Uuml: "Ü",
+  iquest: "¿",
+  iexcl: "¡",
+  ordm: "º",
+  ordf: "ª",
+  ldquo: '"',
+  rdquo: '"',
+  lsquo: "'",
+  rsquo: "'",
+  ndash: "–",
+  mdash: "—",
+  euro: "€",
+};
+
+function decodeHtmlEntities(input: string): string {
+  return input
+    .replace(/&#x([0-9a-fA-F]+);/g, (_m, hex) => {
+      const code = parseInt(hex, 16);
+      return Number.isFinite(code) ? String.fromCodePoint(code) : "";
+    })
+    .replace(/&#(\d+);/g, (_m, dec) => {
+      const code = parseInt(dec, 10);
+      return Number.isFinite(code) ? String.fromCodePoint(code) : "";
+    })
+    .replace(/&([a-zA-Z]+);/g, (match, name) => NAMED_ENTITIES[name] ?? match);
+}
+
+function htmlFragmentToLines(fragment: string): string[] {
+  const withBreaks = fragment
+    .replace(/<script[\s\S]*?<\/script>/gi, " ")
+    .replace(/<style[\s\S]*?<\/style>/gi, " ")
+    .replace(/<br\s*\/?>/gi, "\n")
+    .replace(/<\/(p|div|li|tr|h[1-6])>/gi, "\n")
+    .replace(/<[^>]+>/g, " ");
+
+  return decodeHtmlEntities(withBreaks)
+    .split(/\r?\n/)
+    .map((line) => line.replace(/\s+/g, " ").trim())
+    .filter(Boolean);
+}
+
+interface ParsedLaureaTopic {
+  order: number;
+  title: string;
+  subItems: string[];
+}
+
+interface ParsedLaureaGuide {
+  laureaCode: string;
+  academicYear: number;
+  title: string;
+  examWeightPercent: number;
+  evaluationSummary: string;
+  topics: ParsedLaureaTopic[];
+  bibliography: string[];
+  sourceUrl: string;
+}
+
+function extractSpanishSection(html: string, headingText: string): string {
+  // Buscamos la última ocurrencia (en Laurea primero aparece la versión inglesa y después la española)
+  const escaped = headingText.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const regex = new RegExp(
+    `<h3[^>]*>\\s*(?:<strong[^>]*>)?\\s*${escaped}\\s*(?:<\\/strong>)?\\s*<\\/h3>([\\s\\S]*?)(?=<h3[^>]*>|<\\/section>|$)`,
+    "gi"
+  );
+  let lastMatch = "";
+  let m: RegExpExecArray | null;
+  while ((m = regex.exec(html)) !== null) {
+    lastMatch = m[1] ?? "";
+  }
+  return lastMatch;
+}
+
+function detectExamWeightPercent(evalText: string): number {
+  const text = evalText.replace(/\s+/g, " ");
+
+  // Caso habitual UCAM: "dos pruebas de evaluación, cada una con una ponderación del 40%"
+  const twoExams = text.match(
+    /dos\s+pruebas[\s\S]{0,60}?cada\s+una[\s\S]{0,40}?(\d{1,3})\s*%/i
+  );
+  if (twoExams) {
+    const val = Number(twoExams[1]) * 2;
+    if (val >= 20 && val <= 100) return val;
+  }
+
+  // Caso explícito: "Parte teórica: [60%]" o "Examen final (70%)"
+  const theoryMatch = text.match(
+    /(?:parte\s+te[oó]rica|prueba\s+te[oó]rica|examen\s+final|pruebas?\s+escritas?)[^\d%]{0,45}(\d{1,3})\s*%/i
+  );
+  if (theoryMatch) {
+    const val = Number(theoryMatch[1]);
+    if (val >= 20 && val <= 100) return val;
+  }
+
+  // Si aparece una parte práctica explícita (ej. "Parte práctica: 20%"), el resto suele ser el examen
+  const pracMatch = text.match(
+    /(?:parte\s+pr[aá]ctica|evaluaci[oó]n\s+continua)[^\d%]{0,45}(\d{1,2})\s*%/i
+  );
+  if (pracMatch) {
+    const prac = Number(pracMatch[1]);
+    if (prac >= 5 && prac <= 60) {
+      return Math.min(100, Math.max(40, 100 - prac));
+    }
+  }
+
+  return 60;
+}
+
+function parseLaureaTopics(temarioHtml: string): ParsedLaureaTopic[] {
+  const lines = htmlFragmentToLines(temarioHtml);
+  const topics: ParsedLaureaTopic[] = [];
+
+  const topicHeaderRegex =
+    /^(?:Tema|Unidad(?:\s+Did[aá]ctica)?|Bloque|M[oó]dulo|UD)\s*[0-9IVX]+[\.\-:\s]*/i;
+  const numberedSubRegex = /^\d+\.\d+[\.\s]/;
+  const topNumberedRegex = /^(\d{1,2})\.\s+([A-ZÁÉÍÓÚÑ].{3,})/;
+
+  const hasExplicitTopicHeaders = lines.some((l) => topicHeaderRegex.test(l));
+
+  for (const line of lines) {
+    if (line.length < 3) continue;
+
+    if (hasExplicitTopicHeaders) {
+      if (topicHeaderRegex.test(line)) {
+        topics.push({
+          order: topics.length + 1,
+          title: line,
+          subItems: [],
+        });
+      } else if (topics.length > 0) {
+        topics[topics.length - 1].subItems.push(line.replace(/^[\-•·]\s*/, ""));
+      }
+    } else if (topNumberedRegex.test(line) && !numberedSubRegex.test(line)) {
+      topics.push({
+        order: topics.length + 1,
+        title: `Tema ${topics.length + 1}. ${line.replace(/^\d{1,2}\.\s+/, "")}`,
+        subItems: [],
+      });
+    } else if (topics.length > 0) {
+      topics[topics.length - 1].subItems.push(line.replace(/^[\-•·]\s*/, ""));
+    }
+  }
+
+  // Fallback si la guía tiene párrafos libres sin numerar
+  if (topics.length === 0 && lines.length > 0) {
+    lines.slice(0, 12).forEach((line, idx) => {
+      topics.push({
+        order: idx + 1,
+        title: `Tema ${idx + 1}. ${line.slice(0, 140)}`,
+        subItems: [],
+      });
+    });
+  }
+
+  return topics.slice(0, 25);
+}
+
+function parseLaureaGuideHtml(
+  html: string,
+  laureaCode: string,
+  academicYear: number,
+  sourceUrl: string
+): ParsedLaureaGuide {
+  // Título en español: "11918 - Econometría"
+  const titleMatches = [
+    ...html.matchAll(
+      new RegExp(`${laureaCode}\\s*-\\s*([^<]{3,140})`, "gi")
+    ),
+  ];
+  const rawTitle =
+    titleMatches.length > 0
+      ? decodeHtmlEntities(titleMatches[titleMatches.length - 1][1]).trim()
+      : `Asignatura ${laureaCode}`;
+
+  const temarioHtml = extractSpanishSection(html, "Temario");
+  const evalHtml = extractSpanishSection(html, "Sistema de evaluación");
+  const biblioHtml = extractSpanishSection(
+    html,
+    "Bibliografía y fuentes de referencia"
+  );
+
+  const topics = parseLaureaTopics(temarioHtml);
+  const evalLines = htmlFragmentToLines(evalHtml);
+  const evaluationSummary = evalLines.join("\n").slice(0, 1400);
+  const examWeightPercent = detectExamWeightPercent(evaluationSummary);
+
+  const biblioLines = htmlFragmentToLines(biblioHtml)
+    .filter(
+      (l) =>
+        l.length > 15 &&
+        !/^Bibliograf[ií]a\s+(b[aá]sica|complementaria)/i.test(l)
+    )
+    .slice(0, 8);
+
+  return {
+    laureaCode,
+    academicYear,
+    title: rawTitle,
+    examWeightPercent,
+    evaluationSummary,
+    topics,
+    bibliography: biblioLines,
+    sourceUrl,
+  };
+}
+
+// --- Parser ligero de calendario iCalendar (.ics) ---
+
+interface ParsedIcsEvent {
+  uid: string;
+  summary: string;
+  startDate: string; // YYYY-MM-DD
+  startIso: string;
+  description?: string;
+}
+
+function parseIcsDate(raw: string): { dateStr: string; iso: string } | null {
+  const clean = raw.trim();
+  const m = clean.match(/^(\d{4})(\d{2})(\d{2})(?:T(\d{2})(\d{2})(\d{2})(Z)?)?/);
+  if (!m) return null;
+  const [, y, mo, d, hh = "09", mm = "00", ss = "00", z = ""] = m;
+  const dateStr = `${y}-${mo}-${d}`;
+  const iso = `${y}-${mo}-${d}T${hh}:${mm}:${ss}${z || "Z"}`;
+  return { dateStr, iso };
+}
+
+function parseIcsFeed(icsText: string): ParsedIcsEvent[] {
+  // Desdoblar líneas plegadas según RFC 5545
+  const unfolded = icsText.replace(/\r?\n[ \t]/g, "");
+  const blocks = unfolded.split("BEGIN:VEVENT").slice(1);
+  const today = new Date().toISOString().slice(0, 10);
+  const events: ParsedIcsEvent[] = [];
+
+  for (const block of blocks) {
+    const endIdx = block.indexOf("END:VEVENT");
+    const content = endIdx >= 0 ? block.slice(0, endIdx) : block;
+    const lines = content.split(/\r?\n/);
+
+    let uid = "";
+    let summary = "";
+    let dtStartRaw = "";
+    let description = "";
+
+    for (const line of lines) {
+      if (line.startsWith("UID:")) uid = line.slice(4).trim();
+      else if (line.startsWith("SUMMARY")) {
+        const idx = line.indexOf(":");
+        if (idx >= 0) summary = line.slice(idx + 1).replace(/\\,/g, ",").replace(/\\n/g, " ").trim();
+      } else if (line.startsWith("DTSTART")) {
+        const idx = line.indexOf(":");
+        if (idx >= 0) dtStartRaw = line.slice(idx + 1).trim();
+      } else if (line.startsWith("DESCRIPTION")) {
+        const idx = line.indexOf(":");
+        if (idx >= 0) description = line.slice(idx + 1).replace(/\\n/g, "\n").trim();
+      }
+    }
+
+    const parsedDate = parseIcsDate(dtStartRaw);
+    if (!summary || !parsedDate) continue;
+    if (parsedDate.dateStr < today) continue;
+
+    events.push({
+      uid: uid || `${parsedDate.dateStr}-${summary.slice(0, 24)}`,
+      summary,
+      startDate: parsedDate.dateStr,
+      startIso: parsedDate.iso,
+      description: description ? description.slice(0, 400) : undefined,
+    });
+  }
+
+  return events
+    .sort((a, b) => a.startIso.localeCompare(b.startIso))
+    .slice(0, 60);
+}
+
+function uint8ToBase64(bytes: Uint8Array): string {
+  let binary = "";
+  const chunkSize = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunkSize) {
+    const slice = bytes.subarray(i, i + chunkSize);
+    binary += String.fromCharCode(...slice);
+  }
+  return btoa(binary);
+}
+
+// --- Handler Principal ---
+
+Deno.serve(async (req: Request) => {
+  const corsHeaders = getCorsHeaders(req.headers.get("origin"));
+
+  if (req.method === "OPTIONS") {
+    return new Response(null, { status: 204, headers: corsHeaders });
+  }
+
+  if (req.method !== "POST") {
+    return jsonResponse({ error: "Método no permitido" }, 405, corsHeaders);
+  }
+
+  const authHeader = req.headers.get("Authorization");
+  if (!authHeader) {
+    return jsonResponse({ error: "Falta cabecera Authorization" }, 401, corsHeaders);
+  }
+
+  const supabaseUrl = Deno.env.get("SUPABASE_URL") ?? "";
+  const supabaseAnonKey = Deno.env.get("SUPABASE_ANON_KEY") ?? "";
+
+  const supabase = createClient(supabaseUrl, supabaseAnonKey, {
+    global: { headers: { Authorization: authHeader } },
+  });
+
+  const {
+    data: { user },
+    error: authError,
+  } = await supabase.auth.getUser();
+
+  if (authError || !user) {
+    return jsonResponse({ error: "Sesión no válida o caducada" }, 401, corsHeaders);
+  }
+
+  let body: Record<string, unknown>;
+  try {
+    body = (await req.json()) as Record<string, unknown>;
+  } catch {
+    return jsonResponse({ error: "Cuerpo JSON inválido" }, 400, corsHeaders);
+  }
+
+  const action = typeof body.action === "string" ? body.action : "";
+
+  try {
+    // 1. Guía docente pública de Laurea (no requiere token de Canvas)
+    if (action === "laurea-guide") {
+      const code = String(body.laureaCode ?? "").trim();
+      const yearNum = Number(body.academicYear ?? 2026);
+      const year =
+        Number.isInteger(yearNum) && yearNum >= 2020 && yearNum <= 2035
+          ? yearNum
+          : 2026;
+
+      if (!/^\d{4,6}$/.test(code)) {
+        return jsonResponse(
+          { error: "Código de asignatura Laurea inválido." },
+          400,
+          corsHeaders
+        );
+      }
+
+      const sourceUrl = `https://laurea.ucam.edu/doa/consultaPublica/look[conpub]MostrarPubGuiaDocAs?entradaPublica=true&idiomaPais=es.ES&_anoAcademico=${year}&_codAsignatura=${code}`;
+      const resp = await fetch(sourceUrl, {
+        headers: { "User-Agent": "Nexum-ADE/1.0" },
+      });
+
+      if (!resp.ok) {
+        return jsonResponse(
+          { error: `Laurea devolvió HTTP ${resp.status} para el código ${code}.` },
+          502,
+          corsHeaders
+        );
+      }
+
+      const html = await resp.text();
+      const guide = parseLaureaGuideHtml(html, code, year, sourceUrl);
+      return jsonResponse({ guide }, 200, corsHeaders);
+    }
+
+    // Helper para cargar credenciales Canvas del usuario autenticado (vía RLS)
+    const getStoredCredentials = async () => {
+      const { data, error } = await supabase
+        .from("nexum_canvas_credentials")
+        .select(
+          "canvas_base_url, canvas_token, canvas_token_expires_at, calendar_ics_url, updated_at"
+        )
+        .eq("user_id", user.id)
+        .maybeSingle();
+      if (error) throw error;
+      return data;
+    };
+
+    // 2. Estado de credenciales Canvas (nunca devuelve el token completo)
+    if (action === "canvas-status") {
+      const row = await getStoredCredentials();
+      return jsonResponse(
+        {
+          configured: Boolean(row?.canvas_token),
+          tokenPreview: buildTokenPreview(row?.canvas_token),
+          expiresAt: row?.canvas_token_expires_at ?? null,
+          icsUrl: row?.calendar_ics_url ?? null,
+          baseUrl: sanitizeCanvasBaseUrl(row?.canvas_base_url),
+          updatedAt: row?.updated_at ?? null,
+        },
+        200,
+        corsHeaders
+      );
+    }
+
+    // 3. Guardar credenciales Canvas en Supabase (RLS)
+    if (action === "canvas-save-credentials") {
+      const existing = await getStoredCredentials();
+      const incomingToken =
+        typeof body.canvasToken === "string" ? body.canvasToken.trim() : undefined;
+      const incomingIcs =
+        typeof body.icsUrl === "string" ? body.icsUrl.trim() : undefined;
+      const incomingExpires =
+        typeof body.expiresAt === "string" ? body.expiresAt.trim() : undefined;
+      const baseUrl = sanitizeCanvasBaseUrl(
+        typeof body.baseUrl === "string"
+          ? body.baseUrl
+          : existing?.canvas_base_url
+      );
+
+      if (incomingIcs && !isAllowedCanvasUrl(incomingIcs)) {
+        return jsonResponse(
+          {
+            error:
+              "La URL del calendario .ics debe pertenecer a canvas.ucam.edu o instructure.com.",
+          },
+          400,
+          corsHeaders
+        );
+      }
+
+      const defaultExpires = new Date(Date.now() + 30 * 86_400_000)
+        .toISOString()
+        .slice(0, 10);
+
+      const finalToken =
+        incomingToken !== undefined && incomingToken.length > 0
+          ? incomingToken
+          : existing?.canvas_token ?? null;
+
+      const finalExpires =
+        incomingExpires && /^\d{4}-\d{2}-\d{2}$/.test(incomingExpires)
+          ? incomingExpires
+          : incomingToken && incomingToken.length > 0
+          ? defaultExpires
+          : existing?.canvas_token_expires_at ?? null;
+
+      const finalIcs =
+        incomingIcs !== undefined
+          ? incomingIcs || null
+          : existing?.calendar_ics_url ?? null;
+
+      const { error: upsertErr } = await supabase
+        .from("nexum_canvas_credentials")
+        .upsert(
+          {
+            user_id: user.id,
+            canvas_base_url: baseUrl,
+            canvas_token: finalToken,
+            canvas_token_expires_at: finalExpires,
+            calendar_ics_url: finalIcs,
+          },
+          { onConflict: "user_id" }
+        );
+
+      if (upsertErr) throw upsertErr;
+
+      return jsonResponse(
+        {
+          configured: Boolean(finalToken),
+          tokenPreview: buildTokenPreview(finalToken),
+          expiresAt: finalExpires,
+          icsUrl: finalIcs,
+          baseUrl,
+        },
+        200,
+        corsHeaders
+      );
+    }
+
+    // 4. Revocar / borrar token guardado en Nexum
+    if (action === "canvas-clear-credentials") {
+      const { error: delErr } = await supabase
+        .from("nexum_canvas_credentials")
+        .update({ canvas_token: null, canvas_token_expires_at: null })
+        .eq("user_id", user.id);
+      if (delErr) throw delErr;
+      return jsonResponse({ ok: true }, 200, corsHeaders);
+    }
+
+    // 5. Probar conexión con Canvas
+    if (action === "canvas-test") {
+      const row = await getStoredCredentials();
+      const testToken =
+        typeof body.canvasToken === "string" && body.canvasToken.trim()
+          ? body.canvasToken.trim()
+          : row?.canvas_token ?? "";
+      const baseUrl = sanitizeCanvasBaseUrl(
+        typeof body.baseUrl === "string" ? body.baseUrl : row?.canvas_base_url
+      );
+
+      if (!testToken) {
+        return jsonResponse(
+          {
+            ok: false,
+            expired: false,
+            message: "No hay ningún token de Canvas guardado.",
+          },
+          200,
+          corsHeaders
+        );
+      }
+
+      const resp = await fetch(`${baseUrl}/api/v1/users/self`, {
+        headers: {
+          Authorization: `Bearer ${testToken}`,
+          Accept: "application/json",
+        },
+      });
+
+      if (resp.status === 401) {
+        return jsonResponse(
+          {
+            ok: false,
+            expired: true,
+            message:
+              "El token de Canvas ha caducado o no es válido (401). Genera uno nuevo en canvas.ucam.edu/profile/settings.",
+          },
+          200,
+          corsHeaders
+        );
+      }
+
+      if (!resp.ok) {
+        return jsonResponse(
+          {
+            ok: false,
+            expired: false,
+            message: `Canvas respondió HTTP ${resp.status}.`,
+          },
+          200,
+          corsHeaders
+        );
+      }
+
+      const profile = (await resp.json()) as { name?: string; short_name?: string };
+      return jsonResponse(
+        {
+          ok: true,
+          expired: false,
+          userName: profile.short_name || profile.name || "Alumno UCAM",
+          message: `Conectado como ${profile.short_name || profile.name || "Alumno UCAM"} en ${baseUrl}.`,
+        },
+        200,
+        corsHeaders
+      );
+    }
+
+    // 6. Feed de calendario .ics (funciona aunque el token de 30 días haya caducado)
+    if (action === "canvas-calendar-ics") {
+      const row = await getStoredCredentials();
+      const icsUrl =
+        typeof body.icsUrl === "string" && body.icsUrl.trim()
+          ? body.icsUrl.trim()
+          : row?.calendar_ics_url ?? "";
+
+      if (!icsUrl || !isAllowedCanvasUrl(icsUrl)) {
+        return jsonResponse(
+          { error: "Configura una URL válida del calendario .ics de Canvas." },
+          400,
+          corsHeaders
+        );
+      }
+
+      const resp = await fetch(icsUrl);
+      if (!resp.ok) {
+        return jsonResponse(
+          { error: `No se pudo leer el feed .ics (HTTP ${resp.status}).` },
+          502,
+          corsHeaders
+        );
+      }
+
+      const text = await resp.text();
+      const events = parseIcsFeed(text);
+      return jsonResponse({ events }, 200, corsHeaders);
+    }
+
+    // A partir de aquí las acciones requieren token guardado en Supabase
+    const creds = await getStoredCredentials();
+    const token = creds?.canvas_token ?? "";
+    const baseUrl = sanitizeCanvasBaseUrl(creds?.canvas_base_url);
+
+    if (!token) {
+      return jsonResponse(
+        {
+          error:
+            "No tienes token de Canvas configurado. Añádelo en Ajustes → UCAM & Canvas LMS.",
+          code: "CANVAS_NOT_CONFIGURED",
+        },
+        400,
+        corsHeaders
+      );
+    }
+
+    const canvasHeaders = {
+      Authorization: `Bearer ${token}`,
+      Accept: "application/json",
+    };
+
+    // 7. Listar cursos activos matriculados
+    if (action === "canvas-courses") {
+      const resp = await fetch(
+        `${baseUrl}/api/v1/courses?enrollment_state=active&include[]=term&include[]=syllabus_body&per_page=100`,
+        { headers: canvasHeaders }
+      );
+
+      if (resp.status === 401) {
+        return jsonResponse(
+          {
+            error: "Tu token de Canvas ha caducado (401). Renuévalo en Ajustes.",
+            code: "CANVAS_TOKEN_EXPIRED",
+          },
+          401,
+          corsHeaders
+        );
+      }
+
+      if (!resp.ok) {
+        return jsonResponse(
+          { error: `Error al consultar cursos de Canvas (HTTP ${resp.status}).` },
+          502,
+          corsHeaders
+        );
+      }
+
+      const rawCourses = (await resp.json()) as Array<{
+        id: number;
+        name?: string;
+        course_code?: string;
+        term?: { name?: string };
+        calendar?: { ics?: string };
+      }>;
+
+      const courses = rawCourses
+        .filter((c) => Boolean(c.name))
+        .map((c) => {
+          const name = c.name ?? "";
+          const code = c.course_code ?? "";
+          const isInstitutional =
+            /secretar[ií]a|tutor\s+online|coordinaci[oó]n/i.test(name) ||
+            /secretar[ií]a|tutor\s+online/i.test(code);
+          return {
+            id: String(c.id),
+            name,
+            courseCode: code,
+            termName: c.term?.name ?? "",
+            calendarIcs: c.calendar?.ics ?? null,
+            isInstitutional,
+          };
+        });
+
+      return jsonResponse({ courses }, 200, corsHeaders);
+    }
+
+    // 8. Módulos, PDFs y Tareas de una asignatura
+    if (action === "canvas-course-details") {
+      const courseId = String(body.courseId ?? "").trim();
+      if (!/^\d+$/.test(courseId)) {
+        return jsonResponse({ error: "courseId inválido." }, 400, corsHeaders);
+      }
+
+      const [modResp, asgnResp] = await Promise.all([
+        fetch(
+          `${baseUrl}/api/v1/courses/${courseId}/modules?include[]=items&per_page=50`,
+          { headers: canvasHeaders }
+        ),
+        fetch(
+          `${baseUrl}/api/v1/courses/${courseId}/assignments?per_page=50`,
+          { headers: canvasHeaders }
+        ),
+      ]);
+
+      if (modResp.status === 401 || asgnResp.status === 401) {
+        return jsonResponse(
+          {
+            error: "Tu token de Canvas ha caducado (401). Renuévalo en Ajustes.",
+            code: "CANVAS_TOKEN_EXPIRED",
+          },
+          401,
+          corsHeaders
+        );
+      }
+
+      const rawModules = modResp.ok
+        ? ((await modResp.json()) as Array<{
+            id: number;
+            name: string;
+            position: number;
+            items?: Array<{
+              id: number;
+              title: string;
+              type: string;
+              content_id?: number;
+              html_url?: string;
+              external_url?: string;
+            }>;
+          }>)
+        : [];
+
+      const rawAssignments = asgnResp.ok
+        ? ((await asgnResp.json()) as Array<{
+            id: number;
+            name: string;
+            due_at?: string | null;
+            points_possible?: number | null;
+            html_url?: string;
+          }>)
+        : [];
+
+      const modules = rawModules.map((m) => ({
+        id: String(m.id),
+        name: m.name,
+        position: m.position,
+        items: (m.items ?? [])
+          .filter((it) =>
+            ["File", "Page", "Assignment", "ExternalUrl"].includes(it.type)
+          )
+          .map((it) => ({
+            id: String(it.id),
+            title: it.title,
+            type: it.type,
+            fileId: it.type === "File" && it.content_id ? String(it.content_id) : undefined,
+            isPdf:
+              it.type === "File" &&
+              (/\.pdf$/i.test(it.title) || !/\.(docx?|xlsx?|pptx?|zip|mp4|png|jpe?g)$/i.test(it.title)),
+            htmlUrl: it.html_url ?? null,
+            externalUrl: it.external_url ?? null,
+          })),
+      }));
+
+      const assignments = rawAssignments.map((a) => ({
+        id: String(a.id),
+        name: a.name,
+        dueAt: a.due_at ?? null,
+        pointsPossible: a.points_possible ?? null,
+        htmlUrl: a.html_url ?? null,
+      }));
+
+      return jsonResponse({ modules, assignments }, 200, corsHeaders);
+    }
+
+    // 9. Descargar archivo PDF desde Canvas (anti-SSRF: solo por fileId numérico)
+    if (action === "canvas-download-file") {
+      const fileId = String(body.fileId ?? "").trim();
+      const courseId = String(body.courseId ?? "").trim();
+
+      if (!/^\d+$/.test(fileId)) {
+        return jsonResponse({ error: "fileId inválido." }, 400, corsHeaders);
+      }
+
+      const metaUrl = /^\d+$/.test(courseId)
+        ? `${baseUrl}/api/v1/courses/${courseId}/files/${fileId}`
+        : `${baseUrl}/api/v1/files/${fileId}`;
+
+      const metaResp = await fetch(metaUrl, { headers: canvasHeaders });
+      if (metaResp.status === 401) {
+        return jsonResponse(
+          {
+            error: "Tu token de Canvas ha caducado (401). Renuévalo en Ajustes.",
+            code: "CANVAS_TOKEN_EXPIRED",
+          },
+          401,
+          corsHeaders
+        );
+      }
+      if (!metaResp.ok) {
+        return jsonResponse(
+          { error: `No se pudo obtener el archivo en Canvas (HTTP ${metaResp.status}).` },
+          502,
+          corsHeaders
+        );
+      }
+
+      const meta = (await metaResp.json()) as {
+        display_name?: string;
+        filename?: string;
+        "content-type"?: string;
+        size?: number;
+        url?: string;
+      };
+
+      if (!meta.url) {
+        return jsonResponse(
+          { error: "Canvas no devolvió una URL de descarga para este archivo." },
+          502,
+          corsHeaders
+        );
+      }
+
+      if (meta.size && meta.size > MAX_PDF_BYTES) {
+        return jsonResponse(
+          { error: "El archivo supera el límite de 20 MB para descarga directa." },
+          413,
+          corsHeaders
+        );
+      }
+
+      const fileResp = await fetch(meta.url);
+      if (!fileResp.ok) {
+        return jsonResponse(
+          { error: `Error al descargar el binario desde Canvas (HTTP ${fileResp.status}).` },
+          502,
+          corsHeaders
+        );
+      }
+
+      const buf = new Uint8Array(await fileResp.arrayBuffer());
+      if (buf.byteLength > MAX_PDF_BYTES) {
+        return jsonResponse(
+          { error: "El archivo supera el límite de 20 MB." },
+          413,
+          corsHeaders
+        );
+      }
+
+      return jsonResponse(
+        {
+          fileName: meta.display_name || meta.filename || `canvas-${fileId}.pdf`,
+          contentType: meta["content-type"] || "application/pdf",
+          size: buf.byteLength,
+          base64: uint8ToBase64(buf),
+        },
+        200,
+        corsHeaders
+      );
+    }
+
+    return jsonResponse({ error: `Acción desconocida: ${action}` }, 400, corsHeaders);
+  } catch (err) {
+    const message =
+      err instanceof Error ? err.message : "Error interno en nexum-ucam-proxy";
+    return jsonResponse({ error: message }, 500, corsHeaders);
+  }
+});

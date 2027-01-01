@@ -10,8 +10,10 @@ import {
   Check,
   CheckSquare,
   FileText,
+  GraduationCap,
   Layers,
   ListChecks,
+  Loader2,
   Pencil,
   Plus,
   RefreshCw,
@@ -22,6 +24,7 @@ import {
 } from 'lucide-react';
 import { CheatSheetView } from '../components/subjects/CheatSheetView';
 import { TopicEditor } from '../components/subjects/TopicEditor';
+import { matchCanvasCourseToCatalog } from '../data/ucamCatalog';
 import { saveTopic, softDeleteTopic } from '../db/database';
 import type {
   AppRoute,
@@ -38,6 +41,7 @@ import {
   getDaysUntilExam,
   isTopicForgotten,
 } from '../utils/planner';
+import { applyLaureaGuideToSubject } from '../utils/ucamClient';
 
 interface SubjectDetailPageProps {
   subject: Subject;
@@ -103,6 +107,39 @@ export const SubjectDetailPage: React.FC<SubjectDetailPageProps> = ({
   const [editingTopicTitle, setEditingTopicTitle] = useState('');
   const [confirmDeleteTopicId, setConfirmDeleteTopicId] = useState<string | null>(null);
   const [subTaskDrafts, setSubTaskDrafts] = useState<Record<string, string>>({});
+  const [importingGuide, setImportingGuide] = useState(false);
+  const [guideNotice, setGuideNotice] = useState<{
+    type: 'success' | 'error';
+    text: string;
+  } | null>(null);
+
+  const detectedLaureaCode = useMemo(() => {
+    if (subject.laureaCode) return subject.laureaCode;
+    return matchCanvasCourseToCatalog(subject.name, subject.code ?? '')?.laureaCode ?? null;
+  }, [subject.laureaCode, subject.name, subject.code]);
+
+  const handleImportGuide = async () => {
+    if (!detectedLaureaCode) return;
+    setImportingGuide(true);
+    setGuideNotice(null);
+    try {
+      const res = await applyLaureaGuideToSubject(subject, detectedLaureaCode);
+      setGuideNotice({
+        type: 'success',
+        text: `Guía docente de Laurea (${detectedLaureaCode}) importada: +${res.addedTopics} temas añadidos (peso examen: ${res.guide.examWeightPercent}%).`,
+      });
+    } catch (err) {
+      setGuideNotice({
+        type: 'error',
+        text:
+          err instanceof Error
+            ? err.message
+            : 'No se pudo importar la guía docente de Laurea.',
+      });
+    } finally {
+      setImportingGuide(false);
+    }
+  };
 
   const orderedTopics = useMemo(
     () => [...topics].sort((a, b) => a.order - b.order),
@@ -340,15 +377,54 @@ export const SubjectDetailPage: React.FC<SubjectDetailPageProps> = ({
                 </div>
               </div>
 
-              <button
-                type="button"
-                onClick={() => onEditSubject(subject)}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium border border-[#E4E4E7] dark:border-[#27272A] hover:bg-zinc-100 dark:hover:bg-zinc-800 transition-colors"
-              >
-                <Pencil className="w-3.5 h-3.5" />
-                <span>Editar asignatura</span>
-              </button>
+              <div className="flex flex-wrap items-center gap-2">
+                {detectedLaureaCode && (
+                  <button
+                    type="button"
+                    disabled={importingGuide}
+                    onClick={() => void handleImportGuide()}
+                    title={`Descargar temario y sistema de evaluación oficial (Laurea ${detectedLaureaCode})`}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium border border-blue-500/30 bg-blue-500/10 text-blue-600 dark:text-blue-400 hover:bg-blue-500/15 disabled:opacity-50 transition-colors"
+                  >
+                    {importingGuide ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    ) : (
+                      <GraduationCap className="w-3.5 h-3.5" />
+                    )}
+                    <span>
+                      {subject.guideImportedAt ? 'Actualizar Guía Laurea' : 'Importar Guía Docente'}
+                    </span>
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => onEditSubject(subject)}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium border border-[#E4E4E7] dark:border-[#27272A] hover:bg-zinc-100 dark:hover:bg-zinc-800 transition-colors"
+                >
+                  <Pencil className="w-3.5 h-3.5" />
+                  <span>Editar asignatura</span>
+                </button>
+              </div>
             </div>
+
+            {guideNotice && (
+              <div
+                className={`rounded-lg border px-3 py-2 text-xs flex items-center justify-between gap-2 ${
+                  guideNotice.type === 'success'
+                    ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-400'
+                    : 'border-red-500/30 bg-red-500/10 text-red-600 dark:text-red-400'
+                }`}
+              >
+                <span>{guideNotice.text}</span>
+                <button
+                  type="button"
+                  onClick={() => setGuideNotice(null)}
+                  aria-label="Cerrar aviso"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            )}
 
             {/* Progreso global */}
             <div>

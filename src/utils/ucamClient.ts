@@ -1,0 +1,335 @@
+import { normalizeAcademicText, type UcamCatalogEntry } from '../data/ucamCatalog';
+import { db, saveSubject, saveTopic } from '../db/database';
+import { supabase } from '../db/supabaseClient';
+import type {
+  CanvasAssignment,
+  CanvasCourse,
+  CanvasCredentialsStatus,
+  CanvasModule,
+  ParsedIcsEvent,
+  ParsedLaureaGuide,
+  Subject,
+  Topic,
+} from '../types/study';
+import { toLocalDateString } from './planner';
+
+export class UcamProxyError extends Error {
+  code?: string;
+  status?: number;
+
+  constructor(message: string, code?: string, status?: number) {
+    super(message);
+    this.name = 'UcamProxyError';
+    this.code = code;
+    this.status = status;
+  }
+}
+
+async function invokeUcamProxy<T>(body: Record<string, unknown>): Promise<T> {
+  const { data, error } = await supabase.functions.invoke('nexum-ucam-proxy', {
+    body,
+  });
+
+  if (error) {
+    // Intentar extraer mensaje JSON devuelto por la Edge Function
+    const ctx = (error as { context?: Response }).context;
+    if (ctx && typeof ctx.json === 'function') {
+      try {
+        const errPayload = (await ctx.json()) as { error?: string; code?: string };
+        throw new UcamProxyError(
+          errPayload.error || error.message,
+          errPayload.code,
+          ctx.status
+        );
+      } catch (inner) {
+        if (inner instanceof UcamProxyError) throw inner;
+      }
+    }
+    throw new UcamProxyError(error.message || 'Error al conectar con nexum-ucam-proxy');
+  }
+
+  if (data && typeof data === 'object' && 'error' in data && data.error) {
+    const errObj = data as { error: string; code?: string };
+    throw new UcamProxyError(errObj.error, errObj.code);
+  }
+
+  return data as T;
+}
+
+// --- API pública del proxy ---
+
+export async function fetchLaureaGuide(
+  laureaCode: string,
+  academicYear = 2026
+): Promise<ParsedLaureaGuide> {
+  const res = await invokeUcamProxy<{ guide: ParsedLaureaGuide }>({
+    action: 'laurea-guide',
+    laureaCode,
+    academicYear,
+  });
+  return res.guide;
+}
+
+export async function getCanvasStatus(): Promise<CanvasCredentialsStatus> {
+  return invokeUcamProxy<CanvasCredentialsStatus>({ action: 'canvas-status' });
+}
+
+export async function saveCanvasCredentials(params: {
+  canvasToken?: string;
+  expiresAt?: string;
+  icsUrl?: string;
+  baseUrl?: string;
+}): Promise<CanvasCredentialsStatus> {
+  return invokeUcamProxy<CanvasCredentialsStatus>({
+    action: 'canvas-save-credentials',
+    ...params,
+  });
+}
+
+export async function clearCanvasCredentials(): Promise<void> {
+  await invokeUcamProxy<{ ok: boolean }>({ action: 'canvas-clear-credentials' });
+}
+
+export async function testCanvasConnection(
+  canvasToken?: string,
+  baseUrl?: string
+): Promise<{ ok: boolean; expired: boolean; userName?: string; message: string }> {
+  return invokeUcamProxy({
+    action: 'canvas-test',
+    canvasToken,
+    baseUrl,
+  });
+}
+
+export async function fetchCanvasCourses(): Promise<CanvasCourse[]> {
+  const res = await invokeUcamProxy<{ courses: CanvasCourse[] }>({
+    action: 'canvas-courses',
+  });
+  return res.courses;
+}
+
+export async function fetchCanvasCourseDetails(courseId: string): Promise<{
+  modules: CanvasModule[];
+  assignments: CanvasAssignment[];
+}> {
+  return invokeUcamProxy({
+    action: 'canvas-course-details',
+    courseId,
+  });
+}
+
+export async function fetchCanvasIcsEvents(icsUrl?: string): Promise<ParsedIcsEvent[]> {
+  const res = await invokeUcamProxy<{ events: ParsedIcsEvent[] }>({
+    action: 'canvas-calendar-ics',
+    icsUrl,
+  });
+  return res.events;
+}
+
+export async function downloadCanvasPdfAsFile(
+  fileId: string,
+  courseId?: string
+): Promise<File> {
+  const res = await invokeUcamProxy<{
+    fileName: string;
+    contentType: string;
+    size: number;
+    base64: string;
+  }>({
+    action: 'canvas-download-file',
+    fileId,
+    courseId,
+  });
+
+  const binary = atob(res.base64);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i += 1) {
+    bytes[i] = binary.charCodeAt(i);
+  }
+  const safeName = res.fileName.toLowerCase().endsWith('.pdf')
+    ? res.fileName
+    : `${res.fileName}.pdf`;
+  return new File([bytes], safeName, {
+    type: res.contentType || 'application/pdf',
+  });
+}
+
+// --- Helpers de caducidad del token de 30 días ---
+
+export function getTokenDaysRemaining(expiresAt: string | null): number | null {
+  if (!expiresAt) return null;
+  const [y, m, d] = expiresAt.split('-').map(Number);
+  if (!y || !m || !d) return null;
+  const exp = new Date(y, m - 1, d, 0, 0, 0, 0);
+  const today = new Date();
+  const todayStart = new Date(today.getFullYear(), today.getMonth(), today.getDate());
+  return Math.round((exp.getTime() - todayStart.getTime()) / 86_400_000);
+}
+
+// --- Importador inteligente (sin duplicados y preservando apuntes existentes) ---
+
+function getDefaultExamDateStr(daysFromNow = 45): string {
+  const d = new Date();
+  d.setDate(d.getDate() + daysFromNow);
+  return toLocalDateString(d);
+}
+
+function buildTopicGuideMarkdown(
+  guide: ParsedLaureaGuide,
+  topicIndex: number,
+  subItems: string[]
+): string {
+  const parts: string[] = [];
+  if (subItems.length > 0) {
+    parts.push('## Contenidos oficiales (Guía Docente UCAM)');
+    parts.push(subItems.map((s) => `- ${s}`).join('\n'));
+  }
+
+  if (topicIndex === 0) {
+    if (guide.evaluationSummary) {
+      parts.push(`## Sistema de evaluación\n\n${guide.evaluationSummary}`);
+    }
+    if (guide.bibliography.length > 0) {
+      parts.push(
+        `## Bibliografía básica\n\n${guide.bibliography.map((b) => `- ${b}`).join('\n')}`
+      );
+    }
+  }
+
+  return parts.join('\n\n');
+}
+
+export async function applyLaureaGuideToSubject(
+  subject: Subject,
+  laureaCode: string
+): Promise<{ subject: Subject; addedTopics: number; guide: ParsedLaureaGuide }> {
+  const guide = await fetchLaureaGuide(laureaCode, 2026);
+  const existingTopics = (
+    await db.topics.where('subjectId').equals(subject.id).toArray()
+  ).filter((t) => !t.deletedAt);
+
+  const existingNormalizedTitles = new Set(
+    existingTopics.map((t) => normalizeAcademicText(t.title))
+  );
+
+  let maxOrder = existingTopics.reduce((max, t) => Math.max(max, t.order), 0);
+  let addedTopics = 0;
+
+  for (let idx = 0; idx < guide.topics.length; idx += 1) {
+    const gt = guide.topics[idx];
+    const normTitle = normalizeAcademicText(gt.title);
+    if (existingNormalizedTitles.has(normTitle)) continue;
+
+    maxOrder += 1;
+    const newTopic: Topic = {
+      id: crypto.randomUUID(),
+      subjectId: subject.id,
+      order: maxOrder,
+      title: gt.title,
+      status: 'not_started',
+      lastReviewedAt: null,
+      summaryMarkdown: buildTopicGuideMarkdown(guide, idx, gt.subItems),
+      keyFormulas: [],
+      subTasks: gt.subItems.slice(0, 12).map((sub) => ({
+        id: crypto.randomUUID(),
+        title: sub,
+        completed: false,
+      })),
+      deletedAt: null,
+    };
+    await saveTopic(newTopic);
+    addedTopics += 1;
+  }
+
+  const updatedSubject: Subject = {
+    ...subject,
+    laureaCode,
+    examWeightPercent: guide.examWeightPercent || subject.examWeightPercent,
+    guideImportedAt: new Date().toISOString(),
+  };
+  await saveSubject(updatedSubject);
+
+  return { subject: updatedSubject, addedTopics, guide };
+}
+
+export async function importCatalogOrCanvasSubject(params: {
+  catalogEntry?: UcamCatalogEntry | null;
+  canvasCourse?: CanvasCourse | null;
+  importGuide: boolean;
+  existingSubjects: Subject[];
+}): Promise<{ subject: Subject; created: boolean; addedTopics: number; guideError?: string }> {
+  const { catalogEntry, canvasCourse, importGuide, existingSubjects } = params;
+
+  const targetName =
+    catalogEntry?.name ||
+    canvasCourse?.name.split('-G ADE')[0].trim() ||
+    'Asignatura UCAM';
+  const targetLaureaCode = catalogEntry?.laureaCode;
+  const targetCanvasId = canvasCourse?.id;
+
+  // Buscar coincidencia existente para vincular sin duplicar
+  const matchedExisting = existingSubjects.find((s) => {
+    if (targetCanvasId && s.canvasCourseId === targetCanvasId) return true;
+    if (targetLaureaCode && s.laureaCode === targetLaureaCode) return true;
+    const normS = normalizeAcademicText(s.name);
+    if (normS === normalizeAcademicText(targetName)) return true;
+    if (
+      catalogEntry?.canvasAliases?.some(
+        (alias) => normalizeAcademicText(alias) === normS
+      )
+    ) {
+      return true;
+    }
+    return false;
+  });
+
+  let subject: Subject;
+  let created = false;
+
+  if (matchedExisting) {
+    subject = {
+      ...matchedExisting,
+      laureaCode: matchedExisting.laureaCode || targetLaureaCode,
+      canvasCourseId: matchedExisting.canvasCourseId || targetCanvasId,
+      calendarIcsUrl:
+        matchedExisting.calendarIcsUrl || canvasCourse?.calendarIcs || undefined,
+    };
+    await saveSubject(subject);
+  } else {
+    created = true;
+    subject = {
+      id: crypto.randomUUID(),
+      name: targetName,
+      code: targetLaureaCode ? `UCAM-${targetLaureaCode}` : canvasCourse?.courseCode || undefined,
+      type: catalogEntry?.suggestedType ?? 'theoretical',
+      color: catalogEntry?.suggestedColor ?? '#3B82F6',
+      examDate: getDefaultExamDateStr(45),
+      examWeightPercent: 60,
+      createdAt: new Date().toISOString(),
+      laureaCode: targetLaureaCode,
+      canvasCourseId: targetCanvasId,
+      calendarIcsUrl: canvasCourse?.calendarIcs || undefined,
+      guideImportedAt: null,
+      deletedAt: null,
+    };
+    await saveSubject(subject);
+  }
+
+  let addedTopics = 0;
+  let guideError: string | undefined;
+
+  if (importGuide && subject.laureaCode) {
+    try {
+      const res = await applyLaureaGuideToSubject(subject, subject.laureaCode);
+      subject = res.subject;
+      addedTopics = res.addedTopics;
+    } catch (err) {
+      guideError =
+        err instanceof Error
+          ? err.message
+          : 'No se pudo descargar la guía docente de Laurea.';
+    }
+  }
+
+  return { subject, created, addedTopics, guideError };
+}

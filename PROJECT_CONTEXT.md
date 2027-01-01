@@ -1,8 +1,8 @@
 # Nexum — Contexto técnico y operativo
 
-> **Versión del documento:** 1.4  
+> **Versión del documento:** 1.5  
 > **Última actualización:** 2027-01-01  
-> **Versión de aplicación (`APP_VERSION`):** `2027.01.01.5`  
+> **Versión de aplicación (`APP_VERSION`):** `2027.01.01.6`  
 > **Repositorio:** `mgesm/nexum` (rama `main`)  
 > **Producción:** https://mgesm.github.io/nexum/  
 > **Supabase:** proyecto `bpwwjfibxjvrkodhvthe` (`habtrack`, tablas aisladas `nexum_*`)
@@ -38,15 +38,21 @@
 
 ## 3. Esquema Supabase (`bpwwjfibxjvrkodhvthe`)
 
-Migración aplicada: `supabase/migrations/0001_nexum_initial_schema.sql` (`nexum_initial_schema`).
+Migraciones aplicadas:
+- `supabase/migrations/0001_nexum_initial_schema.sql` (`nexum_initial_schema`)
+- `supabase/migrations/0002_nexum_ucam_canvas_fields.sql` (`nexum_ucam_canvas_fields`)
+
+Edge Function desplegada:
+- `supabase/functions/nexum-ucam-proxy/index.ts` (`nexum-ucam-proxy`): proxy autenticado por JWT de usuario (`supabase.auth.getUser()`) con CORS restringido a `https://mgesm.github.io` / `localhost` y lista blanca anti-SSRF para `laurea.ucam.edu` (guías docentes) y `canvas.ucam.edu` (cursos, módulos, PDFs por `fileId`, tareas y calendario `.ics`).
 
 | Tabla | Clave primaria | Propósito y seguridad |
 |---|---|---|
-| `public.nexum_subjects` | `id (uuid)` | Asignaturas (`quantitative` / `theoretical`), color, fecha y peso de examen, `deleted_at`. RLS por `user_id`. |
-| `public.nexum_topics` | `id (uuid)` | Temas ordenados (`order_index`), semáforo (`status`), `summary_markdown`, `key_formulas (jsonb)`, `sub_tasks (jsonb)`, `deleted_at`. RLS por `user_id`. |
+| `public.nexum_subjects` | `id (uuid)` | Asignaturas (`quantitative` / `theoretical`), color, fecha/peso de examen, enlaces opcionales `laurea_code`, `canvas_course_id`, `calendar_ics_url`, `guide_imported_at`, `deleted_at`. RLS por `user_id`. |
+| `public.nexum_topics` | `id (uuid)` | Temas ordenados (`order_index`), semáforo (`status`), `summary_markdown`, `key_formulas (jsonb)`, `sub_tasks (jsonb)`, `canvas_module_id`, `deleted_at`. RLS por `user_id`. |
 | `public.nexum_flashcards` | `id (uuid)` | Tarjetas Markdown+LaTeX con estado SM-2 (`ease_factor`, `interval_days`, `repetitions`, `next_review_date`), `deleted_at`. RLS por `user_id`. |
 | `public.nexum_study_sessions` | `id (uuid)` | Sesiones Pomodoro / Libre registradas para racha y analítica, `deleted_at`. RLS por `user_id`. |
 | `public.nexum_user_config` | `user_id (uuid)` | Preferencias sincronizadas (`gemini_model`, tiempos Pomodoro, `daily_goal_minutes`, `theme`). **No incluye `gemini_api_key`**. |
+| `public.nexum_canvas_credentials` | `user_id (uuid)` | Credenciales privadas de Canvas LMS por usuario (`canvas_base_url`, `canvas_token` de 30 días, `canvas_token_expires_at`, `calendar_ics_url`). RLS estricto por `user_id`; nunca devuelto en texto plano al navegador ni incluido en backups JSON. |
 
 Todas las tablas cuentan con trigger `trg_nexum_*_updated_at` (`public.nexum_set_updated_at()`, `search_path = public`) y están añadidas a la publicación `supabase_realtime`.
 
@@ -71,3 +77,4 @@ Todas las tablas cuentan con trigger `trg_nexum_*_updated_at` (`public.nexum_set
 | 2027-01-01 | Fase 3 (`2027.01.01.3`) | Motor Markdown+GFM+KaTeX (`MathMarkdown.tsx` + `FormulaLatex`), extractor local de PDFs con worker ESM empaquetado para `/nexum/` (`pdfExtractor.ts`), cliente REST de Google Gemini con prompts diferenciados por perfil cuantitativo/teórico (`geminiClient.ts`), editor dividido con autoguardado y panel temporal PDF/IA (`TopicEditor.tsx`) y formulario rápido imprimible (`CheatSheetView.tsx` + `@media print`). | `tsc --noEmit`, verificación del asset `pdf.worker.min-*.mjs` en `dist/assets/` y despliegue en GitHub Pages. |
 | 2027-01-01 | Fase 4 (`2027.01.01.4`) | Algoritmo SM-2 (`spacedRepetition.ts`), Flashcards con flip 3D/LaTeX/atajos y Modo Test de 10 preguntas (`StudyDeck.tsx`, `QuizMode.tsx`, `FlashcardsPage.tsx`), `TimerContext` global persistente en `localStorage` con aviso sonoro Web Audio API y mini-indicador en navegación, `FocusTimer.tsx`, `ZenModeOverlay.tsx` y `AnalyticsPage.tsx` con gráficas Recharts (barras apiladas 7 días + Horas vs `% dominio`). | `tsc --noEmit`, `npm run build` con `VITE_BASE_PATH=/nexum/` y despliegue en GitHub Pages. |
 | 2027-01-01 | Fase 5 (`2027.01.01.5`) | `backup.ts` (exportación/importación JSON validada con exclusión estricta de `geminiApiKey`, transacción atómica Dexie y propagación a Supabase), `SettingsPage.tsx` (estado/control Sync Supabase, API Key Gemini local con mostrar/ocultar y prueba de conexión, tiempos Pomodoro/objetivo diario, selector tema Oscuro/Claro, backup JSON con confirmación previa y versión), integración final en `App.tsx`, auditoría de `src/` sin `TODOs` y verificación de build/worker/KaTeX en producción. | `tsc --noEmit`, `npm run build` con `VITE_BASE_PATH=/nexum/`, verificación de assets (`pdf.worker.min-*.mjs` + fuentes KaTeX) y despliegue verde en GitHub Pages. |
+| 2027-01-01 | Integración UCAM & Canvas (`2027.01.01.6`) | Migración `0002_nexum_ucam_canvas_fields.sql` (`laurea_code`, `canvas_course_id`, `calendar_ics_url`, `guide_imported_at`, `canvas_module_id` y tabla privada `nexum_canvas_credentials` con RLS), Edge Function `nexum-ucam-proxy` (guías docentes de `laurea.ucam.edu` + cursos/módulos/PDFs/tareas/`.ics` de `canvas.ucam.edu`), catálogo oficial ADE Online 2026/27 (Plan en Extinción + 1º Nuevo Plan, 53 asignaturas) en `ucamCatalog.ts`, `UcamImporterModal.tsx`, `CanvasModulePicker.tsx` integrado en `TopicEditor`, botón de Guía Docente en `SubjectDetailPage`, configuración Canvas + `.ics` en `SettingsPage` y banner de renovación 30d en `DashboardPage`. | `tsc --noEmit`, `npm run build`, auditoría de seguridad Supabase (0 alertas en `nexum_*`), verificación CORS/401 en `nexum-ucam-proxy` y despliegue en GitHub Pages. |

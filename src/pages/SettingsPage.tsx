@@ -1,12 +1,15 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
   AlertTriangle,
+  Calendar,
   CheckCircle2,
   Cloud,
   CloudOff,
   Download,
+  ExternalLink,
   Eye,
   EyeOff,
+  GraduationCap,
   Loader2,
   LogOut,
   Moon,
@@ -15,6 +18,7 @@ import {
   Sparkles,
   Sun,
   Timer,
+  Trash2,
   Upload,
   X,
 } from 'lucide-react';
@@ -23,6 +27,8 @@ import { syncNow, teardownSyncAndSignOut } from '../db/sync';
 import {
   APP_PUBLISHED_AT,
   APP_VERSION,
+  type CanvasCredentialsStatus,
+  type ParsedIcsEvent,
   type SyncState,
   type UserConfig,
 } from '../types/study';
@@ -33,11 +39,21 @@ import {
   type BackupPreview,
 } from '../utils/backup';
 import { testGeminiConnection } from '../utils/geminiClient';
+import {
+  clearCanvasCredentials,
+  fetchCanvasIcsEvents,
+  getTokenDaysRemaining,
+  saveCanvasCredentials,
+  testCanvasConnection,
+} from '../utils/ucamClient';
 
 interface SettingsPageProps {
   userConfig: UserConfig;
   syncState: SyncState;
   userEmail?: string;
+  canvasStatus: CanvasCredentialsStatus | null;
+  onCanvasStatusUpdated: (next: CanvasCredentialsStatus) => void;
+  onOpenUcamImporter: (tab?: 'catalog' | 'canvas') => void;
 }
 
 const GEMINI_MODEL_SUGGESTIONS = [
@@ -50,7 +66,123 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
   userConfig,
   syncState,
   userEmail,
+  canvasStatus,
+  onCanvasStatusUpdated,
+  onOpenUcamImporter,
 }) => {
+  // --- Estado local formulario Canvas UCAM (guardado en Supabase RLS) ---
+  const [canvasTokenInput, setCanvasTokenInput] = useState('');
+  const [showCanvasToken, setShowCanvasToken] = useState(false);
+  const [canvasExpiresAt, setCanvasExpiresAt] = useState(
+    canvasStatus?.expiresAt ??
+      new Date(Date.now() + 30 * 86_400_000).toISOString().slice(0, 10)
+  );
+  const [canvasIcsUrl, setCanvasIcsUrl] = useState(canvasStatus?.icsUrl ?? '');
+  const [savingCanvas, setSavingCanvas] = useState(false);
+  const [testingCanvas, setTestingCanvas] = useState(false);
+  const [canvasTestResult, setCanvasTestResult] = useState<{
+    ok: boolean;
+    message: string;
+  } | null>(null);
+  const [loadingIcs, setLoadingIcs] = useState(false);
+  const [icsEvents, setIcsEvents] = useState<ParsedIcsEvent[] | null>(null);
+
+  useEffect(() => {
+    if (!canvasStatus) return;
+    if (canvasStatus.expiresAt) setCanvasExpiresAt(canvasStatus.expiresAt);
+    if (canvasStatus.icsUrl !== null) setCanvasIcsUrl(canvasStatus.icsUrl ?? '');
+  }, [canvasStatus]);
+
+  const tokenDaysLeft = getTokenDaysRemaining(canvasStatus?.expiresAt ?? null);
+
+  const handleSaveCanvas = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSavingCanvas(true);
+    setCanvasTestResult(null);
+    try {
+      const updated = await saveCanvasCredentials({
+        canvasToken: canvasTokenInput.trim() || undefined,
+        expiresAt: canvasExpiresAt || undefined,
+        icsUrl: canvasIcsUrl.trim(),
+        baseUrl: 'https://canvas.ucam.edu',
+      });
+      onCanvasStatusUpdated(updated);
+      setCanvasTokenInput('');
+      showNotice(
+        'success',
+        'Credenciales de Canvas guardadas en Supabase (disponibles en PC e iPhone).'
+      );
+    } catch (err) {
+      showNotice(
+        'error',
+        err instanceof Error ? err.message : 'No se pudieron guardar las credenciales de Canvas.'
+      );
+    } finally {
+      setSavingCanvas(false);
+    }
+  };
+
+  const handleTestCanvas = async () => {
+    setTestingCanvas(true);
+    setCanvasTestResult(null);
+    try {
+      const res = await testCanvasConnection(
+        canvasTokenInput.trim() || undefined,
+        'https://canvas.ucam.edu'
+      );
+      setCanvasTestResult({ ok: res.ok, message: res.message });
+    } catch (err) {
+      setCanvasTestResult({
+        ok: false,
+        message: err instanceof Error ? err.message : 'Error al probar conexión con Canvas.',
+      });
+    } finally {
+      setTestingCanvas(false);
+    }
+  };
+
+  const handleClearCanvasToken = async () => {
+    setSavingCanvas(true);
+    try {
+      await clearCanvasCredentials();
+      onCanvasStatusUpdated({
+        configured: false,
+        tokenPreview: null,
+        expiresAt: null,
+        icsUrl: canvasStatus?.icsUrl ?? null,
+        baseUrl: 'https://canvas.ucam.edu',
+      });
+      setCanvasTokenInput('');
+      setCanvasTestResult(null);
+      showNotice('success', 'Token de Canvas eliminado de Supabase.');
+    } catch (err) {
+      showNotice(
+        'error',
+        err instanceof Error ? err.message : 'No se pudo eliminar el token.'
+      );
+    } finally {
+      setSavingCanvas(false);
+    }
+  };
+
+  const handlePreviewIcs = async () => {
+    setLoadingIcs(true);
+    try {
+      const events = await fetchCanvasIcsEvents(canvasIcsUrl.trim() || undefined);
+      setIcsEvents(events);
+      if (events.length === 0) {
+        showNotice('success', 'Feed .ics leído correctamente (sin eventos futuros pendientes).');
+      }
+    } catch (err) {
+      showNotice(
+        'error',
+        err instanceof Error ? err.message : 'No se pudo leer el feed .ics.'
+      );
+    } finally {
+      setLoadingIcs(false);
+    }
+  };
+
   // --- Estado local formulario Gemini ---
   const [apiKey, setApiKey] = useState(userConfig.geminiApiKey);
   const [geminiModel, setGeminiModel] = useState(userConfig.geminiModel);
@@ -364,6 +496,224 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
           </button>
         </div>
       </section>
+
+      {/* 1.5 UCAM & Canvas LMS (Sincronizado en Supabase) */}
+      <form
+        onSubmit={(e) => void handleSaveCanvas(e)}
+        className="rounded-2xl border border-[#E4E4E7] dark:border-[#27272A] bg-white dark:bg-[#18181B] p-5 sm:p-6 space-y-4"
+      >
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div className="flex items-start gap-2.5">
+            <div className="w-8 h-8 rounded-lg bg-blue-500/10 border border-blue-500/20 text-blue-500 flex items-center justify-center shrink-0">
+              <GraduationCap className="w-4 h-4" />
+            </div>
+            <div>
+              <h2 className="text-sm font-semibold">UCAM · Canvas LMS y Plan en Extinción</h2>
+              <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-0.5">
+                Importa tus asignaturas matriculadas, guías docentes de Laurea y PDFs de módulos directamente en PC e iPhone.
+              </p>
+            </div>
+          </div>
+
+          <span
+            className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium border ${
+              !canvasStatus?.configured
+                ? 'bg-zinc-100 dark:bg-zinc-800 text-zinc-500 border-[#E4E4E7] dark:border-[#27272A]'
+                : tokenDaysLeft !== null && tokenDaysLeft <= 0
+                ? 'bg-red-500/10 text-red-600 dark:text-red-400 border-red-500/25'
+                : tokenDaysLeft !== null && tokenDaysLeft <= 5
+                ? 'bg-amber-500/10 text-amber-600 dark:text-amber-400 border-amber-500/25'
+                : 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border-emerald-500/25'
+            }`}
+          >
+            {!canvasStatus?.configured
+              ? 'Sin token'
+              : tokenDaysLeft === null
+              ? 'Conectado'
+              : tokenDaysLeft <= 0
+              ? 'Token caducado'
+              : `Caduca en ${tokenDaysLeft}d`}
+          </span>
+        </div>
+
+        <div className="rounded-lg border border-blue-500/25 bg-blue-500/5 px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-xs text-blue-700 dark:text-blue-300">
+          <span>
+            El token se guarda en Supabase protegido por RLS (solo tu usuario) para renovarlo una vez cada 30 días y usarlo en PC e iPhone.
+          </span>
+          <a
+            href="https://canvas.ucam.edu/profile/settings"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="inline-flex items-center gap-1 font-medium underline shrink-0"
+          >
+            <span>Generar token en Canvas</span>
+            <ExternalLink className="w-3 h-3" />
+          </a>
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+          <div className="sm:col-span-2">
+            <label
+              htmlFor="canvas-token-input"
+              className="block text-xs font-medium text-zinc-600 dark:text-zinc-400 mb-1.5"
+            >
+              Token de acceso personal de Canvas (`canvas.ucam.edu`)
+              {canvasStatus?.tokenPreview && (
+                <span className="ml-2 font-mono text-[11px] text-emerald-600 dark:text-emerald-400">
+                  Actual: {canvasStatus.tokenPreview}
+                </span>
+              )}
+            </label>
+            <div className="relative">
+              <input
+                id="canvas-token-input"
+                type={showCanvasToken ? 'text' : 'password'}
+                autoComplete="off"
+                value={canvasTokenInput}
+                onChange={(e) => setCanvasTokenInput(e.target.value)}
+                placeholder={
+                  canvasStatus?.configured
+                    ? 'Pega un token nuevo solo para renovarlo...'
+                    : '21584~...'
+                }
+                className="w-full pl-3 pr-10 py-2 text-sm font-mono rounded-lg border border-[#E4E4E7] dark:border-[#27272A] bg-[#FAFAFA] dark:bg-[#09090B] focus:outline-none focus:ring-2 focus:ring-blue-500/40"
+              />
+              <button
+                type="button"
+                onClick={() => setShowCanvasToken((v) => !v)}
+                aria-label={showCanvasToken ? 'Ocultar token' : 'Mostrar token'}
+                className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 text-zinc-400 hover:text-zinc-700 dark:hover:text-zinc-200"
+              >
+                {showCanvasToken ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+              </button>
+            </div>
+          </div>
+
+          <div>
+            <label
+              htmlFor="canvas-expires-at"
+              className="block text-xs font-medium text-zinc-600 dark:text-zinc-400 mb-1.5"
+            >
+              Fecha caducidad (30d)
+            </label>
+            <input
+              id="canvas-expires-at"
+              type="date"
+              value={canvasExpiresAt}
+              onChange={(e) => setCanvasExpiresAt(e.target.value)}
+              className="w-full px-3 py-2 text-sm rounded-lg border border-[#E4E4E7] dark:border-[#27272A] bg-[#FAFAFA] dark:bg-[#09090B] focus:outline-none focus:ring-2 focus:ring-blue-500/40"
+            />
+          </div>
+        </div>
+
+        {/* Feed .ics opcional (no caduca) */}
+        <div>
+          <label
+            htmlFor="canvas-ics-url"
+            className="block text-xs font-medium text-zinc-600 dark:text-zinc-400 mb-1.5"
+          >
+            URL Feed de Calendario `.ics` de Canvas (opcional — no caduca cada 30 días)
+          </label>
+          <div className="flex flex-col sm:flex-row gap-2">
+            <input
+              id="canvas-ics-url"
+              type="url"
+              value={canvasIcsUrl}
+              onChange={(e) => setCanvasIcsUrl(e.target.value)}
+              placeholder="https://canvas.ucam.edu/feeds/calendars/user_....ics"
+              className="flex-1 px-3 py-2 text-xs font-mono rounded-lg border border-[#E4E4E7] dark:border-[#27272A] bg-[#FAFAFA] dark:bg-[#09090B] focus:outline-none focus:ring-2 focus:ring-blue-500/40"
+            />
+            <button
+              type="button"
+              disabled={loadingIcs || !canvasIcsUrl.trim()}
+              onClick={() => void handlePreviewIcs()}
+              className="inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg text-xs font-medium border border-[#E4E4E7] dark:border-[#27272A] hover:bg-zinc-100 dark:hover:bg-zinc-800 disabled:opacity-40 shrink-0"
+            >
+              {loadingIcs ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+              ) : (
+                <Calendar className="w-3.5 h-3.5" />
+              )}
+              <span>Ver eventos .ics</span>
+            </button>
+          </div>
+        </div>
+
+        {icsEvents && icsEvents.length > 0 && (
+          <div className="rounded-xl border border-[#E4E4E7] dark:border-[#27272A] bg-[#FAFAFA] dark:bg-[#09090B] p-3 space-y-1.5 max-h-48 overflow-y-auto">
+            <p className="text-[11px] font-semibold uppercase tracking-wider text-zinc-400">
+              Próximos eventos del calendario Canvas ({icsEvents.length})
+            </p>
+            {icsEvents.slice(0, 10).map((ev) => (
+              <div key={ev.uid} className="flex items-center justify-between gap-2 text-xs">
+                <span className="truncate">{ev.summary}</span>
+                <span className="font-mono text-[11px] text-zinc-500 shrink-0">
+                  {ev.startDate}
+                </span>
+              </div>
+            ))}
+          </div>
+        )}
+
+        {canvasTestResult && (
+          <div
+            className={`rounded-lg border px-3 py-2 text-xs flex items-center gap-2 ${
+              canvasTestResult.ok
+                ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-400'
+                : 'border-red-500/30 bg-red-500/10 text-red-600 dark:text-red-400'
+            }`}
+          >
+            {canvasTestResult.ok ? (
+              <CheckCircle2 className="w-4 h-4 shrink-0" />
+            ) : (
+              <AlertTriangle className="w-4 h-4 shrink-0" />
+            )}
+            <span>{canvasTestResult.message}</span>
+          </div>
+        )}
+
+        <div className="flex flex-wrap items-center gap-2 pt-1">
+          <button
+            type="submit"
+            disabled={savingCanvas}
+            className="inline-flex items-center gap-2 px-4 py-2 rounded-lg text-xs font-medium bg-zinc-900 text-white hover:bg-zinc-800 dark:bg-zinc-100 dark:text-zinc-900 dark:hover:bg-zinc-200 disabled:opacity-50 transition-colors"
+          >
+            {savingCanvas && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+            <span>Guardar en Supabase</span>
+          </button>
+
+          <button
+            type="button"
+            disabled={testingCanvas || (!canvasTokenInput.trim() && !canvasStatus?.configured)}
+            onClick={() => void handleTestCanvas()}
+            className="inline-flex items-center gap-2 px-3.5 py-2 rounded-lg text-xs font-medium border border-[#E4E4E7] dark:border-[#27272A] hover:bg-zinc-100 dark:hover:bg-zinc-800 disabled:opacity-50 transition-colors"
+          >
+            {testingCanvas && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+            <span>Probar conexión Canvas</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => onOpenUcamImporter(canvasStatus?.configured ? 'canvas' : 'catalog')}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-medium border border-blue-500/30 bg-blue-500/10 text-blue-600 dark:text-blue-400 hover:bg-blue-500/15 transition-colors"
+          >
+            <GraduationCap className="w-3.5 h-3.5" />
+            <span>Abrir Importador UCAM / Canvas</span>
+          </button>
+
+          {canvasStatus?.configured && (
+            <button
+              type="button"
+              disabled={savingCanvas}
+              onClick={() => void handleClearCanvasToken()}
+              className="ml-auto inline-flex items-center gap-1 px-2.5 py-2 rounded-lg text-xs text-red-600 dark:text-red-400 hover:bg-red-500/10"
+            >
+              <Trash2 className="w-3.5 h-3.5" />
+              <span>Borrar token</span>
+            </button>
+          )}
+        </div>
+      </form>
 
       {/* 2. Google Gemini IA (API Key estrictamente local) */}
       <form

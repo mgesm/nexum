@@ -4,6 +4,7 @@ import {
   Check,
   ChevronDown,
   ChevronUp,
+  CloudDownload,
   Columns2,
   Eye,
   FileText,
@@ -40,6 +41,7 @@ import {
   MathMarkdown,
   normalizeRawLatex,
 } from '../markdown/MathMarkdown';
+import { CanvasModulePicker } from '../ucam/CanvasModulePicker';
 
 interface TopicEditorProps {
   subject: Subject;
@@ -73,6 +75,7 @@ export const TopicEditor: React.FC<TopicEditorProps> = ({
   const [pdfProgress, setPdfProgress] = useState<string | null>(null);
   const [pdfResult, setPdfResult] = useState<PdfExtractionResult | null>(null);
   const [showRawPdfText, setShowRawPdfText] = useState(false);
+  const [canvasPickerOpen, setCanvasPickerOpen] = useState(false);
 
   // Estado Gemini IA
   const [aiLoading, setAiLoading] = useState(false);
@@ -215,11 +218,7 @@ export const TopicEditor: React.FC<TopicEditorProps> = ({
     });
   };
 
-  const handlePdfUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    e.target.value = '';
-    if (!file) return;
-
+  const processPdfFile = async (file: File) => {
     setErrorBanner(null);
     setPdfLoading(true);
     setPdfProgress('Abriendo PDF...');
@@ -241,6 +240,27 @@ export const TopicEditor: React.FC<TopicEditorProps> = ({
       setPdfLoading(false);
       setPdfProgress(null);
     }
+  };
+
+  const handlePdfUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    await processPdfFile(file);
+  };
+
+  const handleAddCanvasAssignmentSubTask = async (title: string) => {
+    if (!activeTopic) return;
+    await saveTopic({
+      ...activeTopic,
+      summaryMarkdown: latestDraftRef.current,
+      subTasks: [
+        ...activeTopic.subTasks,
+        { id: crypto.randomUUID(), title, completed: false },
+      ],
+    });
+    isDirtyRef.current = false;
+    showSuccess('Tarea de Canvas añadida a la checklist del tema.');
   };
 
   const handleInsertPdfIntoNotes = async () => {
@@ -496,6 +516,18 @@ export const TopicEditor: React.FC<TopicEditorProps> = ({
               </>
             )}
           </button>
+
+          {subject.canvasCourseId && (
+            <button
+              type="button"
+              disabled={pdfLoading}
+              onClick={() => setCanvasPickerOpen(true)}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-medium border border-blue-500/30 bg-blue-500/10 text-blue-600 dark:text-blue-400 hover:bg-blue-500/15 disabled:opacity-60 transition-colors"
+            >
+              <CloudDownload className="w-3.5 h-3.5" />
+              <span>Desde Canvas</span>
+            </button>
+          )}
 
           <button
             type="button"
@@ -1014,6 +1046,15 @@ export const TopicEditor: React.FC<TopicEditorProps> = ({
           </div>
         </form>
       </section>
+
+      <CanvasModulePicker
+        isOpen={canvasPickerOpen}
+        subject={subject}
+        onClose={() => setCanvasPickerOpen(false)}
+        onPdfDownloaded={(file) => void processPdfFile(file)}
+        onAddAssignmentAsSubTask={handleAddCanvasAssignmentSubTask}
+        onNavigate={onNavigate}
+      />
     </div>
   );
 };
