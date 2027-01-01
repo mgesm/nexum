@@ -1,0 +1,718 @@
+import React, { useEffect, useMemo, useState } from 'react';
+import {
+  Calendar,
+  CalendarDays,
+  Check,
+  CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
+  Clock,
+  ExternalLink,
+  FileText,
+  Loader2,
+  MapPin,
+  RefreshCw,
+} from 'lucide-react';
+import { UCAM_ADE_CATALOG } from '../data/ucamCatalog';
+import {
+  getOfficialExamSchedule,
+  resolveSubjectLaureaCode,
+  UCAM_EXAMS_2026_27,
+  UCAM_OFFICIAL_EXAM_PDFS,
+  UCAM_OFFICIAL_SCHEDULE_LINKS,
+  type ExamCallKind,
+  type OfficialExamSlot,
+} from '../data/ucamExams2026';
+import { saveSubject } from '../db/database';
+import type { AppRoute, LaureaScheduleSession, Subject } from '../types/study';
+import { getDaysUntilExam, toLocalDateString } from '../utils/planner';
+import {
+  applyOfficialExamDatesToSubjects,
+  fetchLaureaWeeklySchedule,
+} from '../utils/ucamClient';
+
+interface SchedulePageProps {
+  subjects: Subject[];
+  onNavigate: (route: AppRoute) => void;
+}
+
+type ExamFilter =
+  | 'upcoming'
+  | 'final_1c'
+  | 'parcial_2c'
+  | 'final_2c'
+  | 'recuperacion'
+  | 'parcial_1c';
+
+interface ExamRowItem {
+  key: string;
+  laureaCode: string;
+  subjectName: string;
+  courseLabel: string;
+  semester: 1 | 2;
+  kind: ExamCallKind;
+  kindLabel: string;
+  slot: OfficialExamSlot;
+  daysLeft: number;
+  linkedSubject?: Subject;
+}
+
+function getMondayOfWeek(base: Date): Date {
+  const d = new Date(base.getFullYear(), base.getMonth(), base.getDate());
+  const day = d.getDay(); // 0 = Sun, 1 = Mon...
+  const diff = day === 0 ? -6 : 1 - day;
+  d.setDate(d.getDate() + diff);
+  return d;
+}
+
+function formatExamDateFull(dateStr: string): string {
+  const [y, m, d] = dateStr.split('-').map(Number);
+  if (!y || !m || !d) return dateStr;
+  return new Date(y, m - 1, d).toLocaleDateString('es-ES', {
+    weekday: 'short',
+    day: 'numeric',
+    month: 'short',
+    year: 'numeric',
+  });
+}
+
+function formatTimeRange(start: string, end: string): string {
+  const s = start.includes(' ') ? start.split(' ')[1].slice(0, 5) : start.slice(11, 16);
+  const e = end.includes(' ') ? end.split(' ')[1].slice(0, 5) : end.slice(11, 16);
+  return s && e ? `${s} – ${e}` : s || '';
+}
+
+export const SchedulePage: React.FC<SchedulePageProps> = ({
+  subjects,
+  onNavigate,
+}) => {
+  const [activeTab, setActiveTab] = useState<'exams' | 'timetable'>('exams');
+  const [onlyMySubjects, setOnlyMySubjects] = useState(true);
+  const [examFilter, setExamFilter] = useState<ExamFilter>('upcoming');
+  const [syncingDates, setSyncingDates] = useState(false);
+  const [banner, setBanner] = useState<string | null>(null);
+
+  // Estado Horario Semanal Laurea
+  const [weekStart, setWeekStart] = useState<string>(() =>
+    toLocalDateString(getMondayOfWeek(new Date()))
+  );
+  const [courseFilter, setCourseFilter] = useState<'mine' | 1 | 2 | 3 | 4>('mine');
+  const [scheduleLoading, setScheduleLoading] = useState(false);
+  const [scheduleError, setScheduleError] = useState<string | null>(null);
+  const [sessions, setSessions] = useState<LaureaScheduleSession[]>([]);
+
+  // Mapeo de asignaturas actuales del usuario por laureaCode
+  const userSubjectByCode = useMemo(() => {
+    const map = new Map<string, Subject>();
+    for (const s of subjects) {
+      const code = resolveSubjectLaureaCode(s);
+      if (code) map.set(code, s);
+    }
+    return map;
+  }, [subjects]);
+
+  const catalogByCode = useMemo(() => {
+    const map = new Map(UCAM_ADE_CATALOG.map((e) => [e.laureaCode, e]));
+    return map;
+  }, []);
+
+  // Construir filas de exámenes oficiales 2026/27
+  const examRows = useMemo<ExamRowItem[]>(() => {
+    const rows: ExamRowItem[] = [];
+    const now = new Date();
+
+    for (const sched of Object.values(UCAM_EXAMS_2026_27)) {
+      const catalog = catalogByCode.get(sched.laureaCode);
+      const linked = userSubjectByCode.get(sched.laureaCode);
+      const name = linked?.name ?? catalog?.name ?? `Asignatura ${sched.laureaCode}`;
+      const courseLabel = catalog?.course ?? `${sched.semester}C`;
+
+      const pushSlot = (kind: ExamCallKind, slot?: OfficialExamSlot) => {
+        if (!slot) return;
+        const kindLabel =
+          kind === 'parcial'
+            ? `Parcial ${sched.semester}C`
+            : kind === 'final'
+            ? `Final ${sched.semester}C`
+            : 'Recuperación';
+        rows.push({
+          key: `${sched.laureaCode}-${kind}`,
+          laureaCode: sched.laureaCode,
+          subjectName: name,
+          courseLabel,
+          semester: sched.semester,
+          kind,
+          kindLabel,
+          slot,
+          daysLeft: getDaysUntilExam(slot.date, now),
+          linkedSubject: linked,
+        });
+      };
+
+      pushSlot('parcial', sched.parcial);
+      pushSlot('final', sched.final);
+      pushSlot('recuperacion', sched.recuperacion);
+    }
+
+    return rows.sort((a, b) => {
+      const d = a.slot.date.localeCompare(b.slot.date);
+      if (d !== 0) return d;
+      return a.slot.time.localeCompare(b.slot.time);
+    });
+  }, [catalogByCode, userSubjectByCode]);
+
+  const filteredExamRows = useMemo(() => {
+    return examRows.filter((row) => {
+      if (onlyMySubjects && userSubjectByCode.size > 0 && !row.linkedSubject) {
+        return false;
+      }
+      if (examFilter === 'upcoming') return row.daysLeft >= 0;
+      if (examFilter === 'final_1c') return row.kind === 'final' && row.semester === 1;
+      if (examFilter === 'parcial_1c') return row.kind === 'parcial' && row.semester === 1;
+      if (examFilter === 'parcial_2c') return row.kind === 'parcial' && row.semester === 2;
+      if (examFilter === 'final_2c') return row.kind === 'final' && row.semester === 2;
+      if (examFilter === 'recuperacion') return row.kind === 'recuperacion';
+      return true;
+    });
+  }, [examRows, onlyMySubjects, userSubjectByCode.size, examFilter]);
+
+  const handleApplyAllOfficialDates = async () => {
+    setSyncingDates(true);
+    try {
+      const updated = await applyOfficialExamDatesToSubjects(subjects);
+      setBanner(
+        updated > 0
+          ? `Se actualizaron ${updated} ${
+              updated === 1 ? 'asignatura' : 'asignaturas'
+            } con su próxima fecha oficial 2026/27.`
+          : 'Todas tus asignaturas ya tenían la próxima fecha oficial 2026/27 asignada.'
+      );
+      window.setTimeout(() => setBanner(null), 5000);
+    } finally {
+      setSyncingDates(false);
+    }
+  };
+
+  const handleUseExamForSubject = async (row: ExamRowItem) => {
+    if (!row.linkedSubject) return;
+    await saveSubject({
+      ...row.linkedSubject,
+      laureaCode: row.linkedSubject.laureaCode || row.laureaCode,
+      examDate: row.slot.date,
+    });
+    setBanner(
+      `Planificador actualizado: ${row.linkedSubject.name} apunta ahora a ${row.kindLabel} (${row.slot.date}).`
+    );
+    window.setTimeout(() => setBanner(null), 4000);
+  };
+
+  // Cargar horario semanal en vivo desde Laurea PDS
+  const loadWeeklySchedule = async () => {
+    setScheduleLoading(true);
+    setScheduleError(null);
+    try {
+      const targetCourse = courseFilter === 'mine' ? 'all' : courseFilter;
+      const list = await fetchLaureaWeeklySchedule(targetCourse, weekStart);
+      setSessions(list);
+    } catch (err) {
+      setScheduleError(
+        err instanceof Error
+          ? err.message
+          : 'No se pudo cargar el horario semanal desde Laurea.'
+      );
+    } finally {
+      setScheduleLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    if (activeTab === 'timetable') {
+      void loadWeeklySchedule();
+    }
+  }, [activeTab, weekStart, courseFilter]);
+
+  const visibleSessions = useMemo(() => {
+    if (courseFilter !== 'mine' || userSubjectByCode.size === 0) return sessions;
+    return sessions.filter((s) => userSubjectByCode.has(s.laureaCode));
+  }, [sessions, courseFilter, userSubjectByCode]);
+
+  const sessionsByDay = useMemo(() => {
+    const groups = new Map<string, { label: string; items: LaureaScheduleSession[] }>();
+    for (const s of visibleSessions) {
+      const dateKey = s.start.slice(0, 10);
+      const existing = groups.get(dateKey);
+      if (existing) {
+        existing.items.push(s);
+      } else {
+        const label = `${s.dayOfWeek || ''} · ${formatExamDateFull(dateKey)}`.replace(
+          /^ · /,
+          ''
+        );
+        groups.set(dateKey, { label, items: [s] });
+      }
+    }
+    return [...groups.entries()].sort((a, b) => a[0].localeCompare(b[0]));
+  }, [visibleSessions]);
+
+  const shiftWeek = (deltaDays: number) => {
+    const [y, m, d] = weekStart.split('-').map(Number);
+    const next = new Date(y, m - 1, d + deltaDays);
+    setWeekStart(toLocalDateString(next));
+  };
+
+  const weekRangeLabel = useMemo(() => {
+    const [y, m, d] = weekStart.split('-').map(Number);
+    const start = new Date(y, m - 1, d);
+    const end = new Date(y, m - 1, d + 6);
+    return `${start.toLocaleDateString('es-ES', {
+      day: 'numeric',
+      month: 'short',
+    })} – ${end.toLocaleDateString('es-ES', {
+      day: 'numeric',
+      month: 'short',
+      year: 'numeric',
+    })}`;
+  }, [weekStart]);
+
+  const matchedUserSubjectsCount = useMemo(() => {
+    let count = 0;
+    for (const s of subjects) {
+      if (getOfficialExamSchedule(resolveSubjectLaureaCode(s))) count += 1;
+    }
+    return count;
+  }, [subjects]);
+
+  return (
+    <div className="space-y-6">
+      {/* Cabecera */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <div>
+          <h1 className="text-2xl font-semibold tracking-tight">
+            Horarios y Exámenes · UCAM 2026/27
+          </h1>
+          <p className="text-sm text-zinc-500 dark:text-zinc-400 mt-1">
+            Calendario oficial de exámenes ADE Online (Parciales, Finales y Recuperación) y horario semanal en vivo desde Laurea.
+          </p>
+        </div>
+
+        {matchedUserSubjectsCount > 0 && (
+          <button
+            type="button"
+            disabled={syncingDates}
+            onClick={() => void handleApplyAllOfficialDates()}
+            className="inline-flex items-center justify-center gap-2 px-4 py-2 rounded-lg text-xs font-medium bg-zinc-900 text-white hover:bg-zinc-800 dark:bg-zinc-100 dark:text-zinc-900 dark:hover:bg-zinc-200 disabled:opacity-50 transition-colors shrink-0"
+          >
+            {syncingDates ? (
+              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+            ) : (
+              <RefreshCw className="w-3.5 h-3.5" />
+            )}
+            <span>Aplicar fechas oficiales a mis asignaturas ({matchedUserSubjectsCount})</span>
+          </button>
+        )}
+      </div>
+
+      {banner && (
+        <div className="rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-4 py-3 text-xs text-emerald-700 dark:text-emerald-400 flex items-center gap-2">
+          <CheckCircle2 className="w-4 h-4 shrink-0" />
+          <span>{banner}</span>
+        </div>
+      )}
+
+      {/* Pestañas principales */}
+      <div className="flex items-center gap-1 border-b border-[#E4E4E7] dark:border-[#27272A]">
+        <button
+          type="button"
+          onClick={() => setActiveTab('exams')}
+          className={`inline-flex items-center gap-2 px-4 py-2.5 text-sm font-medium border-b-2 transition-colors ${
+            activeTab === 'exams'
+              ? 'border-blue-500 text-zinc-900 dark:text-zinc-50'
+              : 'border-transparent text-zinc-500 hover:text-zinc-800 dark:text-zinc-400'
+          }`}
+        >
+          <Calendar className="w-4 h-4" />
+          <span>Exámenes Oficiales 2026/27</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setActiveTab('timetable')}
+          className={`inline-flex items-center gap-2 px-4 py-2.5 text-sm font-medium border-b-2 transition-colors ${
+            activeTab === 'timetable'
+              ? 'border-blue-500 text-zinc-900 dark:text-zinc-50'
+              : 'border-transparent text-zinc-500 hover:text-zinc-800 dark:text-zinc-400'
+          }`}
+        >
+          <CalendarDays className="w-4 h-4" />
+          <span>Horario Semanal (Laurea)</span>
+        </button>
+      </div>
+
+      {activeTab === 'exams' ? (
+        <div className="space-y-5">
+          {/* Controles de filtro */}
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex flex-wrap items-center gap-1.5">
+              {(
+                [
+                  { id: 'upcoming', label: 'Próximos' },
+                  { id: 'final_1c', label: 'Finales 1C (Ene)' },
+                  { id: 'parcial_2c', label: 'Parciales 2C (Mar–Abr)' },
+                  { id: 'final_2c', label: 'Finales 2C (May–Jun)' },
+                  { id: 'recuperacion', label: 'Recuperación (Jul)' },
+                  { id: 'parcial_1c', label: 'Parciales 1C (Nov)' },
+                ] as { id: ExamFilter; label: string }[]
+              ).map((f) => (
+                <button
+                  key={f.id}
+                  type="button"
+                  onClick={() => setExamFilter(f.id)}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-medium border transition-colors ${
+                    examFilter === f.id
+                      ? 'border-blue-500 bg-blue-500/10 text-blue-600 dark:text-blue-400'
+                      : 'border-[#E4E4E7] dark:border-[#27272A] bg-white dark:bg-[#18181B] text-zinc-500 hover:text-zinc-800 dark:hover:text-zinc-200'
+                  }`}
+                >
+                  {f.label}
+                </button>
+              ))}
+            </div>
+
+            {userSubjectByCode.size > 0 && (
+              <label className="inline-flex items-center gap-2 text-xs text-zinc-600 dark:text-zinc-300 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={onlyMySubjects}
+                  onChange={(e) => setOnlyMySubjects(e.target.checked)}
+                  className="rounded accent-blue-600"
+                />
+                <span>Solo mis asignaturas ({userSubjectByCode.size})</span>
+              </label>
+            )}
+          </div>
+
+          {/* Lista de exámenes */}
+          {filteredExamRows.length === 0 ? (
+            <div className="rounded-xl border border-dashed border-[#E4E4E7] dark:border-[#27272A] bg-white dark:bg-[#18181B] p-8 text-center text-xs text-zinc-500">
+              No hay exámenes en este filtro. Prueba a desmarcar "Solo mis asignaturas" o cambiar de convocatoria.
+            </div>
+          ) : (
+            <div className="rounded-2xl border border-[#E4E4E7] dark:border-[#27272A] bg-white dark:bg-[#18181B] divide-y divide-[#E4E4E7] dark:divide-[#27272A]">
+              {filteredExamRows.map((row) => {
+                const isActiveInPlanner =
+                  row.linkedSubject && row.linkedSubject.examDate === row.slot.date;
+                const isSoon = row.daysLeft >= 0 && row.daysLeft <= 15;
+                return (
+                  <div
+                    key={row.key}
+                    className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                  >
+                    <div className="flex items-start gap-3 min-w-0">
+                      <span
+                        className="w-2.5 h-2.5 rounded-full mt-1.5 shrink-0"
+                        style={{
+                          backgroundColor: row.linkedSubject?.color ?? '#71717A',
+                        }}
+                      />
+                      <div className="min-w-0">
+                        <div className="flex flex-wrap items-center gap-2">
+                          {row.linkedSubject ? (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                onNavigate({
+                                  page: 'subject',
+                                  subjectId: row.linkedSubject!.id,
+                                  tab: 'syllabus',
+                                })
+                              }
+                              className="text-sm font-semibold hover:text-blue-600 dark:hover:text-blue-400 text-left"
+                            >
+                              {row.subjectName}
+                            </button>
+                          ) : (
+                            <span className="text-sm font-medium text-zinc-800 dark:text-zinc-200">
+                              {row.subjectName}
+                            </span>
+                          )}
+
+                          <span
+                            className={`px-2 py-0.5 rounded-full text-[10px] font-semibold ${
+                              row.kind === 'final'
+                                ? 'bg-blue-500/15 text-blue-600 dark:text-blue-400'
+                                : row.kind === 'parcial'
+                                ? 'bg-amber-500/15 text-amber-600 dark:text-amber-400'
+                                : 'bg-purple-500/15 text-purple-600 dark:text-purple-400'
+                            }`}
+                          >
+                            {row.kindLabel}
+                          </span>
+                          <span className="text-[11px] text-zinc-400">
+                            {row.courseLabel}
+                          </span>
+                        </div>
+
+                        <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-zinc-500 dark:text-zinc-400">
+                          <span className="font-medium text-zinc-800 dark:text-zinc-200 capitalize">
+                            {formatExamDateFull(row.slot.date)}
+                          </span>
+                          <span className="inline-flex items-center gap-1 font-mono">
+                            <Clock className="w-3 h-3" />
+                            {row.slot.time}
+                          </span>
+                          {row.slot.room && (
+                            <span className="inline-flex items-center gap-1 font-mono text-zinc-600 dark:text-zinc-300">
+                              <MapPin className="w-3 h-3 text-blue-500" />
+                              Aula {row.slot.room}
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="flex items-center justify-between sm:justify-end gap-2.5 shrink-0 pl-5 sm:pl-0">
+                      <span
+                        className={`text-xs font-mono font-semibold px-2 py-0.5 rounded-md tabular-nums ${
+                          row.daysLeft < 0
+                            ? 'text-zinc-400 bg-zinc-100 dark:bg-zinc-800/70'
+                            : isSoon
+                            ? 'text-red-600 dark:text-red-400 bg-red-500/10'
+                            : 'text-zinc-700 dark:text-zinc-300 bg-zinc-100 dark:bg-zinc-800'
+                        }`}
+                      >
+                        {row.daysLeft < 0
+                          ? 'Pasado'
+                          : row.daysLeft === 0
+                          ? '¡Hoy!'
+                          : `en ${row.daysLeft}d`}
+                      </span>
+
+                      {row.linkedSubject &&
+                        (isActiveInPlanner ? (
+                          <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-medium bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20">
+                            <Check className="w-3 h-3" />
+                            En planificador
+                          </span>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => void handleUseExamForSubject(row)}
+                            className="px-2.5 py-1 rounded-lg text-[11px] font-medium border border-[#E4E4E7] dark:border-[#27272A] hover:bg-zinc-100 dark:hover:bg-zinc-800 transition-colors"
+                          >
+                            Usar en planificador
+                          </button>
+                        ))}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+
+          {/* Enlaces directos a los 5 PDFs oficiales de la UCAM */}
+          <div className="rounded-xl border border-[#E4E4E7] dark:border-[#27272A] bg-white dark:bg-[#18181B] p-4 space-y-2.5">
+            <p className="text-xs font-semibold uppercase tracking-wider text-zinc-400">
+              PDFs oficiales de exámenes UCAM (Curso 2026/27)
+            </p>
+            <div className="flex flex-wrap gap-2">
+              {UCAM_OFFICIAL_EXAM_PDFS.map((pdf) => (
+                <a
+                  key={pdf.id}
+                  href={pdf.url}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs border border-[#E4E4E7] dark:border-[#27272A] hover:bg-zinc-100 dark:hover:bg-zinc-800 transition-colors"
+                >
+                  <FileText className="w-3.5 h-3.5 text-blue-500" />
+                  <span>{pdf.label}</span>
+                  <ExternalLink className="w-3 h-3 text-zinc-400" />
+                </a>
+              ))}
+            </div>
+          </div>
+        </div>
+      ) : (
+        /* Pestaña 2: Horario Semanal Laurea en vivo */
+        <div className="space-y-5">
+          <div className="rounded-xl border border-[#E4E4E7] dark:border-[#27272A] bg-white dark:bg-[#18181B] p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+            {/* Filtro de curso / mis asignaturas */}
+            <div className="flex flex-wrap items-center gap-1.5">
+              {(
+                [
+                  { id: 'mine', label: 'Mis asignaturas' },
+                  { id: 1, label: '1º Curso' },
+                  { id: 2, label: '2º Curso' },
+                  { id: 3, label: '3º Curso' },
+                  { id: 4, label: '4º Curso' },
+                ] as { id: 'mine' | 1 | 2 | 3 | 4; label: string }[]
+              ).map((opt) => (
+                <button
+                  key={String(opt.id)}
+                  type="button"
+                  onClick={() => setCourseFilter(opt.id)}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-medium border transition-colors ${
+                    courseFilter === opt.id
+                      ? 'border-blue-500 bg-blue-500/10 text-blue-600 dark:text-blue-400'
+                      : 'border-[#E4E4E7] dark:border-[#27272A] text-zinc-500 hover:bg-zinc-100 dark:hover:bg-zinc-800'
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+
+            {/* Navegador de semanas */}
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => shiftWeek(-7)}
+                aria-label="Semana anterior"
+                className="p-1.5 rounded-lg border border-[#E4E4E7] dark:border-[#27272A] hover:bg-zinc-100 dark:hover:bg-zinc-800"
+              >
+                <ChevronLeft className="w-4 h-4" />
+              </button>
+              <span className="text-xs font-medium min-w-[165px] text-center">
+                {weekRangeLabel}
+              </span>
+              <button
+                type="button"
+                onClick={() => shiftWeek(7)}
+                aria-label="Semana siguiente"
+                className="p-1.5 rounded-lg border border-[#E4E4E7] dark:border-[#27272A] hover:bg-zinc-100 dark:hover:bg-zinc-800"
+              >
+                <ChevronRight className="w-4 h-4" />
+              </button>
+              <button
+                type="button"
+                onClick={() => setWeekStart(toLocalDateString(getMondayOfWeek(new Date())))}
+                className="px-2.5 py-1.5 rounded-lg text-xs border border-[#E4E4E7] dark:border-[#27272A] hover:bg-zinc-100 dark:hover:bg-zinc-800"
+              >
+                Hoy
+              </button>
+              <button
+                type="button"
+                onClick={() => setWeekStart('2027-02-15')}
+                className="px-2.5 py-1.5 rounded-lg text-xs border border-blue-500/30 bg-blue-500/10 text-blue-600 dark:text-blue-400 hover:bg-blue-500/15"
+              >
+                Semana 2º Cuatrimestre
+              </button>
+            </div>
+          </div>
+
+          {scheduleLoading ? (
+            <div className="py-16 flex flex-col items-center justify-center gap-2 text-zinc-500">
+              <Loader2 className="w-6 h-6 animate-spin text-blue-500" />
+              <p className="text-xs">Consultando horario oficial en Laurea UCAM...</p>
+            </div>
+          ) : scheduleError ? (
+            <div className="rounded-xl border border-red-500/30 bg-red-500/10 p-4 text-xs text-red-600 dark:text-red-400">
+              {scheduleError}
+            </div>
+          ) : sessionsByDay.length === 0 ? (
+            <div className="rounded-xl border border-dashed border-[#E4E4E7] dark:border-[#27272A] bg-white dark:bg-[#18181B] p-8 text-center space-y-2">
+              <p className="text-sm font-medium">
+                No hay sesiones lectivas programadas en Laurea para esta semana.
+              </p>
+              <p className="text-xs text-zinc-500 dark:text-zinc-400">
+                Durante las semanas de exámenes o periodos no lectivos no hay clases; pulsa{' '}
+                <strong>"Semana 2º Cuatrimestre"</strong> o navega a otra semana para ver tu horario lectivo.
+              </p>
+            </div>
+          ) : (
+            <div className="space-y-4">
+              {sessionsByDay.map(([dateKey, group]) => (
+                <div
+                  key={dateKey}
+                  className="rounded-2xl border border-[#E4E4E7] dark:border-[#27272A] bg-white dark:bg-[#18181B] overflow-hidden"
+                >
+                  <div className="px-4 py-2.5 bg-[#FAFAFA] dark:bg-[#09090B] border-b border-[#E4E4E7] dark:border-[#27272A]">
+                    <h3 className="text-xs font-semibold uppercase tracking-wider text-zinc-500 dark:text-zinc-400 capitalize">
+                      {group.label}
+                    </h3>
+                  </div>
+                  <div className="divide-y divide-[#E4E4E7] dark:divide-[#27272A]">
+                    {group.items.map((sess) => {
+                      const linked = userSubjectByCode.get(sess.laureaCode);
+                      return (
+                        <div
+                          key={sess.id}
+                          className="p-4 flex flex-wrap items-center justify-between gap-3"
+                        >
+                          <div className="flex items-start gap-3 min-w-0">
+                            <span
+                              className="w-2.5 h-2.5 rounded-full mt-1.5 shrink-0"
+                              style={{ backgroundColor: linked?.color ?? '#3B82F6' }}
+                            />
+                            <div className="min-w-0">
+                              <div className="flex flex-wrap items-center gap-2">
+                                {linked ? (
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      onNavigate({
+                                        page: 'subject',
+                                        subjectId: linked.id,
+                                        tab: 'syllabus',
+                                      })
+                                    }
+                                    className="text-sm font-semibold hover:text-blue-600 dark:hover:text-blue-400 text-left"
+                                  >
+                                    {sess.title}
+                                  </button>
+                                ) : (
+                                  <span className="text-sm font-medium">{sess.title}</span>
+                                )}
+                                {sess.type && (
+                                  <span className="px-2 py-0.5 rounded-md bg-zinc-100 dark:bg-zinc-800 text-[10px] text-zinc-500 dark:text-zinc-400">
+                                    {sess.type}
+                                  </span>
+                                )}
+                              </div>
+                              {sess.room && (
+                                <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-0.5 flex items-center gap-1">
+                                  <MapPin className="w-3 h-3" />
+                                  <span>{sess.room}</span>
+                                </p>
+                              )}
+                            </div>
+                          </div>
+
+                          <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-zinc-100 dark:bg-zinc-800 text-xs font-mono font-semibold tabular-nums shrink-0">
+                            <Clock className="w-3.5 h-3.5 text-blue-500" />
+                            <span>{formatTimeRange(sess.start, sess.end)}</span>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+
+          {/* Enlaces directos a Laurea PDS */}
+          <div className="rounded-xl border border-[#E4E4E7] dark:border-[#27272A] bg-white dark:bg-[#18181B] p-4 space-y-2.5">
+            <p className="text-xs font-semibold uppercase tracking-wider text-zinc-400">
+              Abrir calendario completo en Laurea PDS
+            </p>
+            <div className="flex flex-wrap gap-2">
+              {UCAM_OFFICIAL_SCHEDULE_LINKS.map((link) => (
+                <a
+                  key={link.course}
+                  href={link.url}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs border border-[#E4E4E7] dark:border-[#27272A] hover:bg-zinc-100 dark:hover:bg-zinc-800 transition-colors"
+                >
+                  <CalendarDays className="w-3.5 h-3.5 text-blue-500" />
+                  <span>{link.label}</span>
+                  <ExternalLink className="w-3 h-3 text-zinc-400" />
+                </a>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};

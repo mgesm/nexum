@@ -25,7 +25,11 @@ import {
 import { CheatSheetView } from '../components/subjects/CheatSheetView';
 import { TopicEditor } from '../components/subjects/TopicEditor';
 import { matchCanvasCourseToCatalog } from '../data/ucamCatalog';
-import { saveTopic, softDeleteTopic } from '../db/database';
+import {
+  findMatchingOfficialSlot,
+  getOfficialExamSchedule,
+} from '../data/ucamExams2026';
+import { saveSubject, saveTopic, softDeleteTopic } from '../db/database';
 import type {
   AppRoute,
   Flashcard,
@@ -117,6 +121,24 @@ export const SubjectDetailPage: React.FC<SubjectDetailPageProps> = ({
     if (subject.laureaCode) return subject.laureaCode;
     return matchCanvasCourseToCatalog(subject.name, subject.code ?? '')?.laureaCode ?? null;
   }, [subject.laureaCode, subject.name, subject.code]);
+
+  const officialSchedule = useMemo(
+    () => getOfficialExamSchedule(detectedLaureaCode),
+    [detectedLaureaCode]
+  );
+
+  const matchingOfficialSlot = useMemo(
+    () => findMatchingOfficialSlot(subject),
+    [subject]
+  );
+
+  const handleSelectOfficialExamDate = async (date: string) => {
+    await saveSubject({
+      ...subject,
+      laureaCode: subject.laureaCode || detectedLaureaCode || undefined,
+      examDate: date,
+    });
+  };
 
   const handleImportGuide = async () => {
     if (!detectedLaureaCode) return;
@@ -351,6 +373,14 @@ export const SubjectDetailPage: React.FC<SubjectDetailPageProps> = ({
                   <span className="inline-flex items-center gap-1.5">
                     <Calendar className="w-3.5 h-3.5" />
                     Examen: <strong className="font-mono text-zinc-800 dark:text-zinc-200">{subject.examDate}</strong>
+                    {matchingOfficialSlot && (
+                      <span className="font-mono text-blue-600 dark:text-blue-400">
+                        · {matchingOfficialSlot.slot.time}
+                        {matchingOfficialSlot.slot.room
+                          ? ` · Aula ${matchingOfficialSlot.slot.room}`
+                          : ''}
+                      </span>
+                    )}
                     <span>
                       (
                       {daysLeft < 0
@@ -375,6 +405,57 @@ export const SubjectDetailPage: React.FC<SubjectDetailPageProps> = ({
                     {flashcards.length} flashcards
                   </button>
                 </div>
+
+                {officialSchedule && (
+                  <div className="flex flex-wrap items-center gap-1.5 pt-1">
+                    <span className="text-[11px] text-zinc-400">Convocatorias 26/27:</span>
+                    {officialSchedule.parcial && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          void handleSelectOfficialExamDate(officialSchedule.parcial!.date)
+                        }
+                        className={`px-2 py-0.5 rounded-md text-[11px] font-mono border transition-colors ${
+                          subject.examDate === officialSchedule.parcial.date
+                            ? 'border-amber-500/50 bg-amber-500/15 text-amber-700 dark:text-amber-300 font-semibold'
+                            : 'border-[#E4E4E7] dark:border-[#27272A] text-zinc-500 hover:bg-zinc-100 dark:hover:bg-zinc-800'
+                        }`}
+                      >
+                        Parcial: {officialSchedule.parcial.date}
+                      </button>
+                    )}
+                    {officialSchedule.final && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          void handleSelectOfficialExamDate(officialSchedule.final!.date)
+                        }
+                        className={`px-2 py-0.5 rounded-md text-[11px] font-mono border transition-colors ${
+                          subject.examDate === officialSchedule.final.date
+                            ? 'border-blue-500/50 bg-blue-500/15 text-blue-700 dark:text-blue-300 font-semibold'
+                            : 'border-[#E4E4E7] dark:border-[#27272A] text-zinc-500 hover:bg-zinc-100 dark:hover:bg-zinc-800'
+                        }`}
+                      >
+                        Final: {officialSchedule.final.date}
+                      </button>
+                    )}
+                    {officialSchedule.recuperacion && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          void handleSelectOfficialExamDate(officialSchedule.recuperacion!.date)
+                        }
+                        className={`px-2 py-0.5 rounded-md text-[11px] font-mono border transition-colors ${
+                          subject.examDate === officialSchedule.recuperacion.date
+                            ? 'border-purple-500/50 bg-purple-500/15 text-purple-700 dark:text-purple-300 font-semibold'
+                            : 'border-[#E4E4E7] dark:border-[#27272A] text-zinc-500 hover:bg-zinc-100 dark:hover:bg-zinc-800'
+                        }`}
+                      >
+                        Recup: {officialSchedule.recuperacion.date}
+                      </button>
+                    )}
+                  </div>
+                )}
               </div>
 
               <div className="flex flex-wrap items-center gap-2">

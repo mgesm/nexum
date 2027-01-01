@@ -14,6 +14,79 @@ const ALLOWED_CANVAS_HOSTS = [
   "cv.ucam.edu",
 ];
 
+const LAUREA_SCHEDULE_URLS: Record<string, string> = {
+  "1": "https://laurea.ucam.edu/pds/consultaPublica/look%5Bconpub%5DInicioPubHora?entradaPublica=true&lock=true&@f7e536bed26c009727edf24c0a583d66=@1f34ec6027fea012&@dee7125d9d9a52ef82586f940dcf3109=@b3395709d1970737",
+  "2": "https://laurea.ucam.edu/pds/consultaPublica/look%5Bconpub%5DInicioPubHora?entradaPublica=true&lock=true&@f7e536bed26c009727edf24c0a583d66=@1f34ec6027fea012&@dee7125d9d9a52ef82586f940dcf3109=@53aaaf91c0d7ca19",
+  "3": "https://laurea.ucam.edu/pds/consultaPublica/look%5Bconpub%5DInicioPubHora?entradaPublica=true&lock=true&@f7e536bed26c009727edf24c0a583d66=@1f34ec6027fea012&@dee7125d9d9a52ef82586f940dcf3109=@35970bf2ddb55df8",
+  "4": "https://laurea.ucam.edu/pds/consultaPublica/look%5Bconpub%5DInicioPubHora?entradaPublica=true&lock=true&@f7e536bed26c009727edf24c0a583d66=@1f34ec6027fea012&@dee7125d9d9a52ef82586f940dcf3109=@140f06fc72ab328c",
+};
+
+interface LaureaScheduleSession {
+  id: string;
+  course: number;
+  laureaCode: string;
+  title: string;
+  dayOfWeek: string;
+  start: string;
+  end: string;
+  room: string;
+  type: string;
+}
+
+async function fetchCourseScheduleWeek(
+  courseKey: string,
+  startEpochSec: number,
+  endEpochSec: number
+): Promise<LaureaScheduleSession[]> {
+  const initUrl = LAUREA_SCHEDULE_URLS[courseKey];
+  if (!initUrl) return [];
+
+  const initResp = await fetch(initUrl, {
+    headers: { "User-Agent": "Nexum-ADE/1.0" },
+  });
+  const rawCookie = initResp.headers.get("set-cookie") ?? "";
+  const jsessionMatch = rawCookie.match(/JSESSIONID=[^;]+/i);
+  const cookieHeader = jsessionMatch ? jsessionMatch[0] : "";
+
+  const ajaxUrl = `https://laurea.ucam.edu/pds/consultaPublica/%5BAjax%5DselecionarRangoHorarios?start=${startEpochSec}&end=${endEpochSec}`;
+  const dataResp = await fetch(ajaxUrl, {
+    headers: {
+      "User-Agent": "Nexum-ADE/1.0",
+      "Accept": "application/json",
+      ...(cookieHeader ? { Cookie: cookieHeader } : {}),
+    },
+  });
+  if (!dataResp.ok) return [];
+
+  const raw = (await dataResp.json()) as Array<{
+    reseId?: number;
+    codAsignatura?: number | string;
+    title?: string;
+    diaSemana?: string;
+    start?: string;
+    end?: string;
+    aula?: string;
+    tipologia?: string;
+    festivoNoLectivo?: boolean;
+  }>;
+
+  if (!Array.isArray(raw)) return [];
+
+  return raw
+    .filter((item) => Boolean(item && item.title && item.start && !item.festivoNoLectivo))
+    .map((item, idx) => ({
+      id: `${courseKey}-${item.reseId ?? idx}-${item.start}`,
+      course: Number(courseKey),
+      laureaCode: item.codAsignatura ? String(item.codAsignatura) : "",
+      title: decodeHtmlEntities(item.title ?? "").trim(),
+      dayOfWeek: decodeHtmlEntities(item.diaSemana ?? "").trim(),
+      start: item.start ?? "",
+      end: item.end ?? "",
+      room: decodeHtmlEntities(item.aula ?? "").trim(),
+      type: decodeHtmlEntities(item.tipologia ?? "").trim(),
+    }));
+}
+
 const MAX_PDF_BYTES = 20 * 1024 * 1024; // 20 MB
 
 function getCorsHeaders(origin: string | null): Record<string, string> {
@@ -456,6 +529,36 @@ Deno.serve(async (req: Request) => {
       const html = await resp.text();
       const guide = parseLaureaGuideHtml(html, code, year, sourceUrl);
       return jsonResponse({ guide }, 200, corsHeaders);
+    }
+
+    // 1B. Horario semanal en vivo desde Laurea PDS (1º, 2º, 3º, 4º o todos)
+    if (action === "laurea-schedule") {
+      const courseParam = String(body.course ?? "all");
+      const weekStartStr = String(body.weekStart ?? "").trim();
+      const baseDate = /^\d{4}-\d{2}-\d{2}$/.test(weekStartStr)
+        ? new Date(`${weekStartStr}T00:00:00Z`)
+        : new Date();
+      const startEpochSec = Math.floor(baseDate.getTime() / 1000);
+      const endEpochSec = startEpochSec + 7 * 86400;
+
+      const courseKeys =
+        courseParam === "all"
+          ? ["1", "2", "3", "4"]
+          : LAUREA_SCHEDULE_URLS[courseParam]
+          ? [courseParam]
+          : ["2"];
+
+      const results = await Promise.all(
+        courseKeys.map((k) =>
+          fetchCourseScheduleWeek(k, startEpochSec, endEpochSec).catch(() => [])
+        )
+      );
+
+      const sessions = results
+        .flat()
+        .sort((a, b) => a.start.localeCompare(b.start));
+
+      return jsonResponse({ sessions }, 200, corsHeaders);
     }
 
     // Helper para cargar credenciales Canvas del usuario autenticado (vía RLS)

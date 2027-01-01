@@ -19,6 +19,7 @@ import {
   Target,
 } from 'lucide-react';
 import { formatTimerClock, useTimer } from '../context/TimerContext';
+import { findMatchingOfficialSlot } from '../data/ucamExams2026';
 import type {
   AppRoute,
   CanvasCredentialsStatus,
@@ -212,13 +213,18 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
 
       {/* 2. Grid de Cuenta Atrás de Exámenes */}
       <section className="space-y-3.5">
-        <div className="flex items-center justify-between">
+        <div className="flex flex-wrap items-center justify-between gap-2">
           <h2 className="text-sm font-semibold uppercase tracking-wider text-zinc-500 dark:text-zinc-400">
             Cuenta atrás de exámenes ({plan.subjectSummaries.length})
           </h2>
-          <span className="text-xs text-zinc-400 dark:text-zinc-500">
-            Ordenado por prioridad de examen
-          </span>
+          <button
+            type="button"
+            onClick={() => onNavigate({ page: 'schedule' })}
+            className="inline-flex items-center gap-1 text-xs font-medium text-blue-600 dark:text-blue-400 hover:underline"
+          >
+            <span>Horarios y Exámenes 2026/27</span>
+            <ArrowRight className="w-3.5 h-3.5" />
+          </button>
         </div>
 
         {plan.subjectSummaries.length === 0 ? (
@@ -250,6 +256,7 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
                 : `${daysLeft} días`;
 
               const urgentBadge = !isPastExam && daysLeft <= 7;
+              const officialMatch = findMatchingOfficialSlot(subject);
 
               return (
                 <div
@@ -288,10 +295,16 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
                     </div>
 
                     {/* Cuenta atrás */}
-                    <div className="mt-4 flex items-baseline justify-between">
-                      <div className="flex items-center gap-1.5 text-xs text-zinc-500 dark:text-zinc-400">
-                        <Calendar className="w-3.5 h-3.5" />
+                    <div className="mt-4 flex items-baseline justify-between gap-2">
+                      <div className="flex flex-wrap items-center gap-1.5 text-xs text-zinc-500 dark:text-zinc-400 min-w-0">
+                        <Calendar className="w-3.5 h-3.5 shrink-0" />
                         <span>{formatExamDateShort(subject.examDate)}</span>
+                        {officialMatch && (
+                          <span className="text-[11px] font-mono text-zinc-400 truncate">
+                            · {officialMatch.slot.time}
+                            {officialMatch.slot.room ? ` · ${officialMatch.slot.room}` : ''}
+                          </span>
+                        )}
                       </div>
                       <span
                         className={`text-sm font-semibold tabular-nums px-2 py-0.5 rounded-md ${

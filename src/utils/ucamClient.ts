@@ -1,4 +1,8 @@
 import { normalizeAcademicText, type UcamCatalogEntry } from '../data/ucamCatalog';
+import {
+  getNextOfficialExamSlot,
+  resolveSubjectLaureaCode,
+} from '../data/ucamExams2026';
 import { db, saveSubject, saveTopic } from '../db/database';
 import { supabase } from '../db/supabaseClient';
 import type {
@@ -6,6 +10,7 @@ import type {
   CanvasCourse,
   CanvasCredentialsStatus,
   CanvasModule,
+  LaureaScheduleSession,
   ParsedIcsEvent,
   ParsedLaureaGuide,
   Subject,
@@ -68,6 +73,41 @@ export async function fetchLaureaGuide(
     academicYear,
   });
   return res.guide;
+}
+
+export async function fetchLaureaWeeklySchedule(
+  course: 'all' | 1 | 2 | 3 | 4,
+  weekStart: string
+): Promise<LaureaScheduleSession[]> {
+  const res = await invokeUcamProxy<{ sessions: LaureaScheduleSession[] }>({
+    action: 'laurea-schedule',
+    course: String(course),
+    weekStart,
+  });
+  return res.sessions ?? [];
+}
+
+export async function applyOfficialExamDatesToSubjects(
+  subjects: Subject[],
+  now: Date = new Date()
+): Promise<number> {
+  let updatedCount = 0;
+  for (const subj of subjects) {
+    const code = resolveSubjectLaureaCode(subj);
+    if (!code) continue;
+    const nextExam = getNextOfficialExamSlot(code, now);
+    if (!nextExam) continue;
+
+    if (subj.examDate !== nextExam.slot.date || subj.laureaCode !== code) {
+      await saveSubject({
+        ...subj,
+        laureaCode: subj.laureaCode || code,
+        examDate: nextExam.slot.date,
+      });
+      updatedCount += 1;
+    }
+  }
+  return updatedCount;
 }
 
 export async function getCanvasStatus(): Promise<CanvasCredentialsStatus> {
@@ -287,23 +327,28 @@ export async function importCatalogOrCanvasSubject(params: {
   let created = false;
 
   if (matchedExisting) {
+    const officialNext = getNextOfficialExamSlot(
+      matchedExisting.laureaCode || targetLaureaCode
+    );
     subject = {
       ...matchedExisting,
       laureaCode: matchedExisting.laureaCode || targetLaureaCode,
       canvasCourseId: matchedExisting.canvasCourseId || targetCanvasId,
       calendarIcsUrl:
         matchedExisting.calendarIcsUrl || canvasCourse?.calendarIcs || undefined,
+      examDate: officialNext?.slot.date || matchedExisting.examDate,
     };
     await saveSubject(subject);
   } else {
     created = true;
+    const officialNext = getNextOfficialExamSlot(targetLaureaCode);
     subject = {
       id: crypto.randomUUID(),
       name: targetName,
       code: targetLaureaCode ? `UCAM-${targetLaureaCode}` : canvasCourse?.courseCode || undefined,
       type: catalogEntry?.suggestedType ?? 'theoretical',
       color: catalogEntry?.suggestedColor ?? '#3B82F6',
-      examDate: getDefaultExamDateStr(45),
+      examDate: officialNext?.slot.date ?? getDefaultExamDateStr(45),
       examWeightPercent: 60,
       createdAt: new Date().toISOString(),
       laureaCode: targetLaureaCode,

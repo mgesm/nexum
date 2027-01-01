@@ -1,5 +1,5 @@
-export const APP_VERSION = '2027.01.01.6';
-export const APP_PUBLISHED_AT = '2027-01-01 17:45 CET';
+export const APP_VERSION = '2027.01.01.7';
+export const APP_PUBLISHED_AT = '2027-01-01 17:58 CET';
 
 export type SubjectType = 'quantitative' | 'theoretical';
 export type TopicStatus = 'not_started' | 'reading' | 'reviewing' | 'mastered';
@@ -128,9 +128,22 @@ export type SubjectDetailTab = 'syllabus' | 'editor' | 'cheatsheet';
 export type AppRoute =
   | { page: 'dashboard' }
   | { page: 'subject'; subjectId: string; tab: SubjectDetailTab; topicId?: string }
+  | { page: 'schedule' }
   | { page: 'flashcards'; subjectId?: string }
   | { page: 'analytics' }
   | { page: 'settings' };
+
+export interface LaureaScheduleSession {
+  id: string;
+  course: number;
+  laureaCode: string;
+  title: string;
+  dayOfWeek: string;
+  start: string;
+  end: string;
+  room: string;
+  type: string;
+}
 
 // --- Tipos UCAM Laurea & Canvas LMS ---
 

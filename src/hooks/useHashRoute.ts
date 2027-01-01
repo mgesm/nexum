@@ -25,6 +25,10 @@ export function parseHashToRoute(hash: string): AppRoute {
     };
   }
 
+  if (root === 'schedule') {
+    return { page: 'schedule' };
+  }
+
   if (root === 'flashcards') {
     return {
       page: 'flashcards',
@@ -51,6 +55,8 @@ export function routeToHash(route: AppRoute): string {
       const base = `#/subject/${encodeURIComponent(route.subjectId)}/${route.tab}`;
       return route.topicId ? `${base}/${encodeURIComponent(route.topicId)}` : base;
     }
+    case 'schedule':
+      return '#/schedule';
     case 'flashcards':
       return route.subjectId
         ? `#/flashcards/${encodeURIComponent(route.subjectId)}`
