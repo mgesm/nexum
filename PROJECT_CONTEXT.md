@@ -1,8 +1,8 @@
 # Nexum — Contexto técnico y operativo
 
-> **Versión del documento:** 1.8  
+> **Versión del documento:** 1.9  
 > **Última actualización:** 2027-01-01  
-> **Versión de aplicación (`APP_VERSION`):** `2027.01.01.9`  
+> **Versión de aplicación (`APP_VERSION`):** `2027.01.01.10`  
 > **Repositorio:** `mgesm/nexum` (rama `main`)  
 > **Producción:** https://mgesm.github.io/nexum/  
 > **Supabase:** proyecto `bpwwjfibxjvrkodhvthe` (`habtrack`, tablas aisladas `nexum_*`)
@@ -44,7 +44,7 @@ Migraciones aplicadas:
 - `supabase/migrations/0003_nexum_exam_overrides.sql` (`nexum_exam_overrides`)
 
 Edge Function desplegada:
-- `supabase/functions/nexum-ucam-proxy/index.ts` (`nexum-ucam-proxy`): proxy autenticado por JWT de usuario (`supabase.auth.getUser()`) con CORS restringido a `https://mgesm.github.io` / `localhost` y lista blanca anti-SSRF para `laurea.ucam.edu` (guías docentes y horarios semanales PDS en vivo `laurea-schedule`) y `canvas.ucam.edu` (cursos, módulos, PDFs por `fileId`, tareas y calendario `.ics`).
+- `supabase/functions/nexum-ucam-proxy/index.ts` (`nexum-ucam-proxy` v3): proxy autenticado por JWT de usuario (`supabase.auth.getUser()`) con CORS restringido a `https://mgesm.github.io` / `localhost` y lista blanca anti-SSRF para `laurea.ucam.edu` (guías docentes y horarios semanales PDS en vivo `laurea-schedule`) y `canvas.ucam.edu` (cursos, módulos completos con expansión de ítems, páginas de texto `canvas-page` convertidas a Markdown, descarga de cualquier archivo por `fileId`, tareas en lote `canvas-all-assignments` y calendario `.ics`).
 
 | Tabla | Clave primaria | Propósito y seguridad |
 |---|---|---|
@@ -82,3 +82,4 @@ Todas las tablas cuentan con trigger `trg_nexum_*_updated_at` (`public.nexum_set
 | 2027-01-01 | Horarios y Exámenes 26/27 (`2027.01.01.7`) | Catálogo completo de exámenes oficiales UCAM 2026/27 (`ucamExams2026.ts`: Parciales 1C/2C, Finales 1C/2C y Recuperación Julio con fecha, hora y aula exacta + asignación automática al importar), acción `laurea-schedule` en `nexum-ucam-proxy` (horarios semanales en vivo de 1º–4º desde Laurea PDS), nueva pantalla `SchedulePage.tsx` (`#/schedule`), pills de convocatorias oficiales en `SubjectDetailPage.tsx` y hora/aula en las tarjetas del Dashboard. | `tsc --noEmit`, `npm run build`, Edge Function v2 desplegada y publicación en GitHub Pages. |
 | 2027-01-01 | Calendario de Exámenes (`2027.01.01.8`) | Nuevo componente `ExamCalendarView.tsx` en `SchedulePage.tsx` con selector **Lista / Calendario**, 4 vistas de calendario (**Semanal**, **Mensual**, **Trimestral** y **Curso 26/27**), saltos rápidos por mes con exámenes, inclusión de exámenes manuales, filtro *Todo el curso* y panel de detalle interactivo para actualizar el planificador en 1 clic. | `tsc --noEmit`, `npm run build` con `VITE_BASE_PATH=/nexum/` y despliegue en GitHub Pages. |
 | 2027-01-01 | Edición de Exámenes (`2027.01.01.9`) | Migración aditiva `0003_nexum_exam_overrides.sql` (`exam_overrides jsonb` en `nexum_user_config`), sincronización Dexie + Supabase + backups JSON, nuevo modal `ExamEditModal.tsx` accesible al pinchar sobre cualquier examen en Lista o Calendario (Semanal, Mensual, detalle del día) para editar fecha, franja horaria, aula y nota de incidencia, restaurar dato oficial UCAM y propagar al planificador/Dashboard/SubjectDetailPage. | `tsc --noEmit`, `npm run build` con `VITE_BASE_PATH=/nexum/` y despliegue en GitHub Pages. |
+| 2027-01-01 | Materiales, Páginas y Tareas Canvas (`2027.01.01.10`) | Edge Function `nexum-ucam-proxy` v3 (expansión completa de ítems por módulo, lectura de páginas Wiki `canvas-page` convertidas a Markdown, tareas en lote `canvas-all-assignments` y descarga de cualquier formato `.docx`/`.pptx`/`.xlsx`/`.pdf`), nuevo panel visible al entrar en cada asignatura (`CanvasMaterialsPanel.tsx`), importador selectivo de contenidos (`CanvasBulkImporterModal.tsx` con checkboxes por módulo/archivo y extracción PDF/Página), tareas Canvas integradas junto a exámenes en `SchedulePage.tsx` + `ExamCalendarView.tsx` (Semanal/Mensual/Trimestral/Curso) y tarjeta *Próximas entregas Canvas* en `DashboardPage.tsx`. | `tsc --noEmit`, `npm run build` con `VITE_BASE_PATH=/nexum/`, Edge Function v3 activa y despliegue en GitHub Pages. |

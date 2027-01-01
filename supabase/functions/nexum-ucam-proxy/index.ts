@@ -194,6 +194,55 @@ function decodeHtmlEntities(input: string): string {
     .replace(/&([a-zA-Z]+);/g, (match, name) => NAMED_ENTITIES[name] ?? match);
 }
 
+function htmlToSimpleMarkdown(html: string): string {
+  if (!html) return "";
+  let md = html
+    .replace(/<script[\s\S]*?<\/script>/gi, "")
+    .replace(/<style[\s\S]*?<\/style>/gi, "")
+    // Links <a href="...">text</a>
+    .replace(
+      /<a[^>]*href=["']([^"']+)["'][^>]*>([\s\S]*?)<\/a>/gi,
+      (_m, href, text) => {
+        const cleanText = decodeHtmlEntities(text.replace(/<[^>]+>/g, " "))
+          .replace(/\s+/g, " ")
+          .trim();
+        return cleanText ? `[${cleanText}](${href})` : href;
+      }
+    )
+    // Headings
+    .replace(/<h1[^>]*>([\s\S]*?)<\/h1>/gi, "\n\n# $1\n\n")
+    .replace(/<h2[^>]*>([\s\S]*?)<\/h2>/gi, "\n\n## $1\n\n")
+    .replace(/<h3[^>]*>([\s\S]*?)<\/h3>/gi, "\n\n### $1\n\n")
+    .replace(/<h4[^>]*>([\s\S]*?)<\/h4>/gi, "\n\n#### $1\n\n")
+    // Bold / Italic
+    .replace(/<(strong|b)[^>]*>([\s\S]*?)<\/\1>/gi, "**$2**")
+    .replace(/<(em|i)[^>]*>([\s\S]*?)<\/\1>/gi, "*$2*")
+    // Lists
+    .replace(/<li[^>]*>([\s\S]*?)<\/li>/gi, "\n- $1")
+    .replace(/<\/(ul|ol)>/gi, "\n\n")
+    // Paragraphs & line breaks
+    .replace(/<br\s*\/?>/gi, "\n")
+    .replace(/<\/(p|div|tr|blockquote)>/gi, "\n\n")
+    .replace(/<hr[^>]*\/?>/gi, "\n\n---\n\n")
+    // Strip remaining HTML tags
+    .replace(/<[^>]+>/g, "");
+
+  md = decodeHtmlEntities(md)
+    .replace(/[ \t]+\n/g, "\n")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
+
+  return md;
+}
+
+function getFileExtension(title: string): string {
+  const clean = title.trim().split("?")[0];
+  const dot = clean.lastIndexOf(".");
+  if (dot < 0 || dot === clean.length - 1) return "";
+  const ext = clean.slice(dot + 1).toLowerCase();
+  return /^[a-z0-9]{1,8}$/.test(ext) ? ext : "";
+}
+
 function htmlFragmentToLines(fragment: string): string[] {
   const withBreaks = fragment
     .replace(/<script[\s\S]*?<\/script>/gi, " ")
@@ -851,7 +900,7 @@ Deno.serve(async (req: Request) => {
       return jsonResponse({ courses }, 200, corsHeaders);
     }
 
-    // 8. Módulos, PDFs y Tareas de una asignatura
+    // 8. Módulos, Archivos (PDF, DOCX, PPTX...), Páginas y Tareas de una asignatura
     if (action === "canvas-course-details") {
       const courseId = String(body.courseId ?? "").trim();
       if (!/^\d+$/.test(courseId)) {
@@ -860,11 +909,11 @@ Deno.serve(async (req: Request) => {
 
       const [modResp, asgnResp] = await Promise.all([
         fetch(
-          `${baseUrl}/api/v1/courses/${courseId}/modules?include[]=items&per_page=50`,
+          `${baseUrl}/api/v1/courses/${courseId}/modules?include[]=items&per_page=100`,
           { headers: canvasHeaders }
         ),
         fetch(
-          `${baseUrl}/api/v1/courses/${courseId}/assignments?per_page=50`,
+          `${baseUrl}/api/v1/courses/${courseId}/assignments?per_page=100`,
           { headers: canvasHeaders }
         ),
       ]);
@@ -880,21 +929,51 @@ Deno.serve(async (req: Request) => {
         );
       }
 
-      const rawModules = modResp.ok
-        ? ((await modResp.json()) as Array<{
-            id: number;
-            name: string;
-            position: number;
-            items?: Array<{
-              id: number;
-              title: string;
-              type: string;
-              content_id?: number;
-              html_url?: string;
-              external_url?: string;
-            }>;
-          }>)
+      interface RawCanvasModuleItem {
+        id: number;
+        title: string;
+        type: string;
+        content_id?: number;
+        page_url?: string;
+        html_url?: string;
+        external_url?: string;
+      }
+
+      interface RawCanvasModule {
+        id: number;
+        name: string;
+        position: number;
+        items_count?: number;
+        items?: RawCanvasModuleItem[];
+      }
+
+      const rawModules: RawCanvasModule[] = modResp.ok
+        ? ((await modResp.json()) as RawCanvasModule[])
         : [];
+
+      // Si Canvas truncó los ítems de algún módulo (>10 ítems o items vacíos con items_count > 0), los descargamos explícitamente
+      const hydratedModules = await Promise.all(
+        rawModules.map(async (m) => {
+          const inlineItems = Array.isArray(m.items) ? m.items : [];
+          if ((m.items_count ?? 0) > inlineItems.length) {
+            try {
+              const itemsResp = await fetch(
+                `${baseUrl}/api/v1/courses/${courseId}/modules/${m.id}/items?per_page=100`,
+                { headers: canvasHeaders }
+              );
+              if (itemsResp.ok) {
+                const fullItems = (await itemsResp.json()) as RawCanvasModuleItem[];
+                if (Array.isArray(fullItems) && fullItems.length > 0) {
+                  return { ...m, items: fullItems };
+                }
+              }
+            } catch {
+              // mantener los inlineItems si falla la expansión
+            }
+          }
+          return { ...m, items: inlineItems };
+        })
+      );
 
       const rawAssignments = asgnResp.ok
         ? ((await asgnResp.json()) as Array<{
@@ -903,39 +982,186 @@ Deno.serve(async (req: Request) => {
             due_at?: string | null;
             points_possible?: number | null;
             html_url?: string;
+            description?: string | null;
           }>)
         : [];
 
-      const modules = rawModules.map((m) => ({
+      const modules = hydratedModules.map((m) => ({
         id: String(m.id),
         name: m.name,
         position: m.position,
         items: (m.items ?? [])
           .filter((it) =>
-            ["File", "Page", "Assignment", "ExternalUrl"].includes(it.type)
+            ["File", "Page", "Assignment", "ExternalUrl", "Quiz", "Discussion"].includes(
+              it.type
+            )
           )
-          .map((it) => ({
-            id: String(it.id),
-            title: it.title,
-            type: it.type,
-            fileId: it.type === "File" && it.content_id ? String(it.content_id) : undefined,
-            isPdf:
+          .map((it) => {
+            const ext = it.type === "File" ? getFileExtension(it.title) : "";
+            const isPdf =
               it.type === "File" &&
-              (/\.pdf$/i.test(it.title) || !/\.(docx?|xlsx?|pptx?|zip|mp4|png|jpe?g)$/i.test(it.title)),
-            htmlUrl: it.html_url ?? null,
-            externalUrl: it.external_url ?? null,
-          })),
+              (ext === "pdf" ||
+                (ext === "" &&
+                  !/\.(docx?|xlsx?|pptx?|zip|rar|mp4|mov|mp3|png|jpe?g|csv)$/i.test(
+                    it.title
+                  )));
+            return {
+              id: String(it.id),
+              title: it.title,
+              type: it.type,
+              fileId:
+                it.type === "File" && it.content_id ? String(it.content_id) : undefined,
+              fileExtension: ext || undefined,
+              isPdf,
+              isDownloadable: it.type === "File" && Boolean(it.content_id),
+              pageUrl: it.type === "Page" && it.page_url ? it.page_url : undefined,
+              htmlUrl: it.html_url ?? null,
+              externalUrl: it.external_url ?? null,
+            };
+          }),
       }));
 
       const assignments = rawAssignments.map((a) => ({
         id: String(a.id),
+        courseId,
         name: a.name,
         dueAt: a.due_at ?? null,
         pointsPossible: a.points_possible ?? null,
         htmlUrl: a.html_url ?? null,
+        descriptionSnippet: a.description
+          ? htmlFragmentToLines(a.description).join(" ").slice(0, 220)
+          : undefined,
       }));
 
       return jsonResponse({ modules, assignments }, 200, corsHeaders);
+    }
+
+    // 8B. Leer una página de texto (Wiki Page) de Canvas y convertirla a Markdown limpio
+    if (action === "canvas-page") {
+      const courseId = String(body.courseId ?? "").trim();
+      const pageUrl = String(body.pageUrl ?? "").trim();
+
+      if (!/^\d+$/.test(courseId) || !pageUrl || pageUrl.length > 260) {
+        return jsonResponse({ error: "Parámetros de página inválidos." }, 400, corsHeaders);
+      }
+
+      const resp = await fetch(
+        `${baseUrl}/api/v1/courses/${courseId}/pages/${encodeURIComponent(pageUrl)}`,
+        { headers: canvasHeaders }
+      );
+
+      if (resp.status === 401) {
+        return jsonResponse(
+          {
+            error: "Tu token de Canvas ha caducado (401). Renuévalo en Ajustes.",
+            code: "CANVAS_TOKEN_EXPIRED",
+          },
+          401,
+          corsHeaders
+        );
+      }
+
+      if (!resp.ok) {
+        return jsonResponse(
+          { error: `No se pudo leer la página de Canvas (HTTP ${resp.status}).` },
+          502,
+          corsHeaders
+        );
+      }
+
+      const raw = (await resp.json()) as {
+        title?: string;
+        body?: string | null;
+        html_url?: string;
+        updated_at?: string;
+      };
+
+      return jsonResponse(
+        {
+          page: {
+            title: raw.title || pageUrl,
+            markdown: htmlToSimpleMarkdown(raw.body ?? ""),
+            htmlUrl: raw.html_url ?? null,
+            updatedAt: raw.updated_at ?? null,
+          },
+        },
+        200,
+        corsHeaders
+      );
+    }
+
+    // 8C. Obtener tareas de múltiples asignaturas de Canvas en un solo lote
+    if (action === "canvas-all-assignments") {
+      const rawIds = Array.isArray(body.courseIds) ? body.courseIds : [];
+      const courseIds = [
+        ...new Set(
+          rawIds
+            .map((id) => String(id).trim())
+            .filter((id) => /^\d+$/.test(id))
+        ),
+      ].slice(0, 30);
+
+      if (courseIds.length === 0) {
+        return jsonResponse({ assignments: [] }, 200, corsHeaders);
+      }
+
+      let tokenExpired = false;
+      const perCourse = await Promise.all(
+        courseIds.map(async (courseId) => {
+          try {
+            const resp = await fetch(
+              `${baseUrl}/api/v1/courses/${courseId}/assignments?per_page=100`,
+              { headers: canvasHeaders }
+            );
+            if (resp.status === 401) {
+              tokenExpired = true;
+              return [];
+            }
+            if (!resp.ok) return [];
+            const list = (await resp.json()) as Array<{
+              id: number;
+              name: string;
+              due_at?: string | null;
+              points_possible?: number | null;
+              html_url?: string;
+              description?: string | null;
+            }>;
+            return list.map((a) => ({
+              id: String(a.id),
+              courseId,
+              name: a.name,
+              dueAt: a.due_at ?? null,
+              pointsPossible: a.points_possible ?? null,
+              htmlUrl: a.html_url ?? null,
+              descriptionSnippet: a.description
+                ? htmlFragmentToLines(a.description).join(" ").slice(0, 220)
+                : undefined,
+            }));
+          } catch {
+            return [];
+          }
+        })
+      );
+
+      if (tokenExpired) {
+        return jsonResponse(
+          {
+            error: "Tu token de Canvas ha caducado (401). Renuévalo en Ajustes.",
+            code: "CANVAS_TOKEN_EXPIRED",
+          },
+          401,
+          corsHeaders
+        );
+      }
+
+      const assignments = perCourse.flat().sort((a, b) => {
+        if (!a.dueAt && !b.dueAt) return a.name.localeCompare(b.name);
+        if (!a.dueAt) return 1;
+        if (!b.dueAt) return -1;
+        return a.dueAt.localeCompare(b.dueAt);
+      });
+
+      return jsonResponse({ assignments }, 200, corsHeaders);
     }
 
     // 9. Descargar archivo PDF desde Canvas (anti-SSRF: solo por fileId numérico)

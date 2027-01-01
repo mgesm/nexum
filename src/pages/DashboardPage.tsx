@@ -1,4 +1,4 @@
-import React, { useMemo } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
   ArrowRight,
@@ -9,6 +9,7 @@ import {
   Flame,
   GraduationCap,
   Layers,
+  ListChecks,
   Maximize2,
   Pause,
   Pencil,
@@ -22,6 +23,7 @@ import { formatTimerClock, useTimer } from '../context/TimerContext';
 import { findMatchingOfficialSlot } from '../data/ucamExams2026';
 import type {
   AppRoute,
+  CanvasAssignment,
   CanvasCredentialsStatus,
   Flashcard,
   StudySession,
@@ -33,9 +35,15 @@ import {
   calculateStudyStreak,
   getContextualGreeting,
   getDailyStudyPlan,
+  getDaysUntilExam,
   getTodayStudiedMinutes,
+  toLocalDateString,
 } from '../utils/planner';
-import { getTokenDaysRemaining } from '../utils/ucamClient';
+import {
+  fetchAllCanvasAssignments,
+  getCachedAssignments,
+  getTokenDaysRemaining,
+} from '../utils/ucamClient';
 
 interface DashboardPageProps {
   subjects: Subject[];
@@ -88,6 +96,61 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
   );
   const goalMinutes = Math.max(1, userConfig.dailyGoalMinutes || 180);
   const goalPercent = Math.min(100, Math.round((todayMinutes / goalMinutes) * 100));
+
+  // Próximas entregas de Canvas (desde caché local + refresco silencioso)
+  const [canvasAssignments, setCanvasAssignments] = useState<CanvasAssignment[]>(
+    () => getCachedAssignments().assignments
+  );
+
+  const subjectByCanvasCourseId = useMemo(() => {
+    const map = new Map<string, Subject>();
+    for (const s of subjects) {
+      if (s.canvasCourseId) map.set(s.canvasCourseId, s);
+    }
+    return map;
+  }, [subjects]);
+
+  const linkedCanvasCourseIds = useMemo(
+    () => [...subjectByCanvasCourseId.keys()],
+    [subjectByCanvasCourseId]
+  );
+
+  useEffect(() => {
+    if (!canvasStatus?.configured || linkedCanvasCourseIds.length === 0 || !navigator.onLine) {
+      return;
+    }
+    let cancelled = false;
+    void fetchAllCanvasAssignments(linkedCanvasCourseIds)
+      .then((list) => {
+        if (!cancelled) setCanvasAssignments(list);
+      })
+      .catch(() => {
+        // silencioso en dashboard
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [canvasStatus?.configured, linkedCanvasCourseIds.join(',')]);
+
+  const upcomingCanvasTasks = useMemo(() => {
+    const overrides = userConfig.examOverrides ?? {};
+    return canvasAssignments
+      .filter((a) => Boolean(a.dueAt && a.courseId && subjectByCanvasCourseId.has(a.courseId)))
+      .map((a) => {
+        const subject = subjectByCanvasCourseId.get(a.courseId!)!;
+        const dueObj = new Date(a.dueAt!);
+        const ov = overrides[`task:${a.id}`];
+        const dateStr = ov?.date || toLocalDateString(dueObj);
+        const timeStr =
+          ov?.time ||
+          dueObj.toLocaleTimeString('es-ES', { hour: '2-digit', minute: '2-digit' });
+        const daysLeft = getDaysUntilExam(dateStr, now);
+        return { assignment: a, subject, dateStr, timeStr, daysLeft };
+      })
+      .filter((item) => item.daysLeft >= 0 && item.daysLeft <= 21)
+      .sort((a, b) => a.dateStr.localeCompare(b.dateStr))
+      .slice(0, 5);
+  }, [canvasAssignments, subjectByCanvasCourseId, userConfig.examOverrides, now]);
 
   // Widget de Temporizador Rápido conectado al TimerContext global persistente
   const timer = useTimer();
@@ -442,6 +505,72 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
               ))
             )}
           </div>
+
+          {/* Próximas entregas de Canvas */}
+          {upcomingCanvasTasks.length > 0 && (
+            <div className="rounded-xl border border-cyan-500/30 bg-cyan-500/5 p-4 space-y-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2 text-cyan-700 dark:text-cyan-400">
+                  <ListChecks className="w-4 h-4 shrink-0" />
+                  <h3 className="text-xs font-semibold uppercase tracking-wider">
+                    Próximas entregas Canvas ({upcomingCanvasTasks.length})
+                  </h3>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => onNavigate({ page: 'schedule' })}
+                  className="text-[11px] font-medium text-cyan-700 dark:text-cyan-400 hover:underline"
+                >
+                  Ver en calendario →
+                </button>
+              </div>
+              <div className="space-y-1.5">
+                {upcomingCanvasTasks.map(({ assignment, subject, dateStr, timeStr, daysLeft }) => (
+                  <div
+                    key={assignment.id}
+                    className="flex items-center justify-between gap-3 px-3 py-2 rounded-lg bg-white/85 dark:bg-[#18181B]/85 border border-cyan-500/20"
+                  >
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <span
+                        className="w-2 h-2 rounded-full shrink-0"
+                        style={{ backgroundColor: subject.color }}
+                      />
+                      <div className="min-w-0">
+                        <p className="text-xs font-medium truncate text-zinc-900 dark:text-zinc-100">
+                          {assignment.name}
+                        </p>
+                        <p className="text-[11px] text-zinc-500 dark:text-zinc-400">
+                          {subject.name} · {formatExamDateShort(dateStr)} · {timeStr}
+                        </p>
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-2 shrink-0">
+                      <span
+                        className={`px-2 py-0.5 rounded-full text-[11px] font-mono font-semibold tabular-nums ${
+                          daysLeft <= 3
+                            ? 'bg-red-500/15 text-red-600 dark:text-red-400'
+                            : 'bg-cyan-500/15 text-cyan-700 dark:text-cyan-300'
+                        }`}
+                      >
+                        {daysLeft === 0 ? '¡Hoy!' : `en ${daysLeft}d`}
+                      </span>
+                      {assignment.htmlUrl && (
+                        <a
+                          href={assignment.htmlUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          title="Abrir tarea en Canvas"
+                          className="p-1 rounded-md text-zinc-400 hover:text-cyan-600 dark:hover:text-cyan-300"
+                        >
+                          <ExternalLink className="w-3.5 h-3.5" />
+                        </a>
+                      )}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
 
           {/* Alertas de Curva del Olvido */}
           {plan.forgettingAlerts.length > 0 && (

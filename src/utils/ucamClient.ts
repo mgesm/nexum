@@ -10,6 +10,7 @@ import type {
   CanvasCourse,
   CanvasCredentialsStatus,
   CanvasModule,
+  CanvasPageContent,
   LaureaScheduleSession,
   ParsedIcsEvent,
   ParsedLaureaGuide,
@@ -154,10 +155,112 @@ export async function fetchCanvasCourseDetails(courseId: string): Promise<{
   modules: CanvasModule[];
   assignments: CanvasAssignment[];
 }> {
-  return invokeUcamProxy({
+  const res = await invokeUcamProxy<{
+    modules: CanvasModule[];
+    assignments: CanvasAssignment[];
+  }>({
     action: 'canvas-course-details',
     courseId,
   });
+  saveCachedCourseDetails(courseId, res);
+  return res;
+}
+
+export async function fetchCanvasPage(
+  courseId: string,
+  pageUrl: string
+): Promise<CanvasPageContent> {
+  const res = await invokeUcamProxy<{ page: CanvasPageContent }>({
+    action: 'canvas-page',
+    courseId,
+    pageUrl,
+  });
+  return res.page;
+}
+
+export async function fetchAllCanvasAssignments(
+  courseIds: string[]
+): Promise<CanvasAssignment[]> {
+  if (courseIds.length === 0) return [];
+  const res = await invokeUcamProxy<{ assignments: CanvasAssignment[] }>({
+    action: 'canvas-all-assignments',
+    courseIds,
+  });
+  const list = res.assignments ?? [];
+  saveCachedAssignments(list);
+  return list;
+}
+
+const ASSIGNMENTS_CACHE_KEY = 'nexum_canvas_assignments_cache_v1';
+const COURSE_DETAILS_CACHE_PREFIX = 'nexum_canvas_course_details_v1_';
+
+export function getCachedAssignments(): {
+  assignments: CanvasAssignment[];
+  cachedAt: string | null;
+} {
+  try {
+    const raw = localStorage.getItem(ASSIGNMENTS_CACHE_KEY);
+    if (!raw) return { assignments: [], cachedAt: null };
+    const parsed = JSON.parse(raw) as {
+      assignments?: CanvasAssignment[];
+      cachedAt?: string;
+    };
+    return {
+      assignments: Array.isArray(parsed.assignments) ? parsed.assignments : [],
+      cachedAt: parsed.cachedAt ?? null,
+    };
+  } catch {
+    return { assignments: [], cachedAt: null };
+  }
+}
+
+export function saveCachedAssignments(assignments: CanvasAssignment[]): void {
+  try {
+    localStorage.setItem(
+      ASSIGNMENTS_CACHE_KEY,
+      JSON.stringify({ assignments, cachedAt: new Date().toISOString() })
+    );
+  } catch {
+    // ignore storage quota errors
+  }
+}
+
+export function getCachedCourseDetails(courseId: string): {
+  modules: CanvasModule[];
+  assignments: CanvasAssignment[];
+  cachedAt: string | null;
+} | null {
+  try {
+    const raw = localStorage.getItem(`${COURSE_DETAILS_CACHE_PREFIX}${courseId}`);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as {
+      modules?: CanvasModule[];
+      assignments?: CanvasAssignment[];
+      cachedAt?: string;
+    };
+    if (!Array.isArray(parsed.modules)) return null;
+    return {
+      modules: parsed.modules,
+      assignments: Array.isArray(parsed.assignments) ? parsed.assignments : [],
+      cachedAt: parsed.cachedAt ?? null,
+    };
+  } catch {
+    return null;
+  }
+}
+
+export function saveCachedCourseDetails(
+  courseId: string,
+  details: { modules: CanvasModule[]; assignments: CanvasAssignment[] }
+): void {
+  try {
+    localStorage.setItem(
+      `${COURSE_DETAILS_CACHE_PREFIX}${courseId}`,
+      JSON.stringify({ ...details, cachedAt: new Date().toISOString() })
+    );
+  } catch {
+    // ignore storage quota errors
+  }
 }
 
 export async function fetchCanvasIcsEvents(icsUrl?: string): Promise<ParsedIcsEvent[]> {
@@ -168,7 +271,10 @@ export async function fetchCanvasIcsEvents(icsUrl?: string): Promise<ParsedIcsEv
   return res.events;
 }
 
-export async function downloadCanvasPdfAsFile(
+/**
+ * Descarga cualquier archivo de Canvas (PDF, DOCX, PPTX, XLSX, ZIP...) preservando su nombre y tipo MIME reales.
+ */
+export async function downloadCanvasFile(
   fileId: string,
   courseId?: string
 ): Promise<File> {
@@ -188,11 +294,32 @@ export async function downloadCanvasPdfAsFile(
   for (let i = 0; i < binary.length; i += 1) {
     bytes[i] = binary.charCodeAt(i);
   }
-  const safeName = res.fileName.toLowerCase().endsWith('.pdf')
-    ? res.fileName
-    : `${res.fileName}.pdf`;
-  return new File([bytes], safeName, {
-    type: res.contentType || 'application/pdf',
+  return new File([bytes], res.fileName || `canvas-${fileId}`, {
+    type: res.contentType || 'application/octet-stream',
+  });
+}
+
+export function triggerBrowserFileDownload(file: File): void {
+  const url = URL.createObjectURL(file);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = file.name;
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+export async function downloadCanvasPdfAsFile(
+  fileId: string,
+  courseId?: string
+): Promise<File> {
+  const file = await downloadCanvasFile(fileId, courseId);
+  if (file.name.toLowerCase().endsWith('.pdf')) {
+    return file;
+  }
+  return new File([file], `${file.name}.pdf`, {
+    type: file.type || 'application/pdf',
   });
 }
 

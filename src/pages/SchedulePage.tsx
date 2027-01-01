@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
+  AlertTriangle,
   Calendar,
   CalendarDays,
   Check,
@@ -10,6 +11,7 @@ import {
   ExternalLink,
   FileText,
   List,
+  ListChecks,
   Loader2,
   MapPin,
   Pencil,
@@ -40,6 +42,7 @@ import {
 } from '../db/database';
 import type {
   AppRoute,
+  CanvasAssignment,
   LaureaScheduleSession,
   Subject,
   UserConfig,
@@ -47,7 +50,10 @@ import type {
 import { getDaysUntilExam, toLocalDateString } from '../utils/planner';
 import {
   applyOfficialExamDatesToSubjects,
+  fetchAllCanvasAssignments,
   fetchLaureaWeeklySchedule,
+  getCachedAssignments,
+  UcamProxyError,
 } from '../utils/ucamClient';
 
 interface SchedulePageProps {
@@ -59,6 +65,7 @@ interface SchedulePageProps {
 type ExamFilter =
   | 'upcoming'
   | 'all'
+  | 'tasks'
   | 'final_1c'
   | 'parcial_2c'
   | 'final_2c'
@@ -105,7 +112,62 @@ export const SchedulePage: React.FC<SchedulePageProps> = ({
   const [banner, setBanner] = useState<string | null>(null);
   const [editingExam, setEditingExam] = useState<ExamRowItem | null>(null);
 
+  // Estado Tareas de Canvas (sincronizadas para las asignaturas vinculadas)
+  const [canvasAssignments, setCanvasAssignments] = useState<CanvasAssignment[]>(
+    () => getCachedAssignments().assignments
+  );
+  const [tasksLoading, setTasksLoading] = useState(false);
+  const [tasksError, setTasksError] = useState<string | null>(null);
+
   const examOverrides = userConfig.examOverrides ?? {};
+
+  const subjectByCanvasCourseId = useMemo(() => {
+    const map = new Map<string, Subject>();
+    for (const s of subjects) {
+      if (s.canvasCourseId) map.set(s.canvasCourseId, s);
+    }
+    return map;
+  }, [subjects]);
+
+  const linkedCanvasCourseIds = useMemo(
+    () => [...subjectByCanvasCourseId.keys()],
+    [subjectByCanvasCourseId]
+  );
+
+  const loadCanvasAssignments = async (showNotice = false) => {
+    if (linkedCanvasCourseIds.length === 0) return;
+    setTasksLoading(true);
+    setTasksError(null);
+    try {
+      const list = await fetchAllCanvasAssignments(linkedCanvasCourseIds);
+      setCanvasAssignments(list);
+      if (showNotice) {
+        const withDue = list.filter((a) => Boolean(a.dueAt)).length;
+        setBanner(
+          `Tareas de Canvas sincronizadas: ${list.length} encontradas (${withDue} con fecha límite).`
+        );
+        window.setTimeout(() => setBanner(null), 4500);
+      }
+    } catch (err) {
+      const isNoToken =
+        err instanceof UcamProxyError && err.code === 'CANVAS_NOT_CONFIGURED';
+      if (!isNoToken) {
+        setTasksError(
+          err instanceof Error
+            ? err.message
+            : 'No se pudieron actualizar las tareas de Canvas.'
+        );
+      }
+    } finally {
+      setTasksLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    if (linkedCanvasCourseIds.length > 0 && navigator.onLine) {
+      void loadCanvasAssignments(false);
+    }
+  }, [linkedCanvasCourseIds.join(',')]);
 
   // Estado Horario Semanal Laurea
   const [weekStart, setWeekStart] = useState<string>(() =>
@@ -211,12 +273,82 @@ export const SchedulePage: React.FC<SchedulePageProps> = ({
       });
     }
 
+    // Incluir tareas de Canvas con fecha límite (respetando ediciones en examOverrides)
+    for (const asgn of canvasAssignments) {
+      if (!asgn.dueAt || !asgn.courseId) continue;
+      const linked = subjectByCanvasCourseId.get(asgn.courseId);
+      if (!linked) continue;
+
+      const dueDateObj = new Date(asgn.dueAt);
+      if (Number.isNaN(dueDateObj.getTime())) continue;
+
+      const officialDate = toLocalDateString(dueDateObj);
+      const officialTime = dueDateObj.toLocaleTimeString('es-ES', {
+        hour: '2-digit',
+        minute: '2-digit',
+      });
+      const officialSlot: OfficialExamSlot = {
+        date: officialDate,
+        time: `Entrega ${officialTime}`,
+      };
+      const overrideKey = `task:${asgn.id}`;
+      const override = examOverrides[overrideKey];
+      const effectiveSlot: OfficialExamSlot = override
+        ? {
+            date: override.date || officialSlot.date,
+            time: override.time || officialSlot.time,
+            room: override.room || undefined,
+            note: override.note || undefined,
+          }
+        : officialSlot;
+
+      rows.push({
+        key: `task-${asgn.id}`,
+        overrideKey,
+        laureaCode: linked.laureaCode ?? '',
+        subjectName: linked.name,
+        taskTitle: asgn.name,
+        courseLabel: linked.code || 'Canvas',
+        semester: 1,
+        kind: 'task',
+        kindLabel: 'Tarea Canvas',
+        slot: effectiveSlot,
+        officialSlot,
+        isEdited: Boolean(override),
+        daysLeft: getDaysUntilExam(effectiveSlot.date, now),
+        linkedSubject: linked,
+        externalUrl: asgn.htmlUrl,
+        pointsPossible: asgn.pointsPossible,
+      });
+    }
+
     return rows.sort((a, b) => {
       const d = a.slot.date.localeCompare(b.slot.date);
       if (d !== 0) return d;
       return a.slot.time.localeCompare(b.slot.time);
     });
-  }, [catalogByCode, userSubjectByCode, subjects, examOverrides]);
+  }, [
+    catalogByCode,
+    userSubjectByCode,
+    subjects,
+    examOverrides,
+    canvasAssignments,
+    subjectByCanvasCourseId,
+  ]);
+
+  const undatedCanvasTasks = useMemo(() => {
+    return canvasAssignments
+      .filter((a) => !a.dueAt && a.courseId && subjectByCanvasCourseId.has(a.courseId))
+      .map((a) => ({
+        assignment: a,
+        subject: subjectByCanvasCourseId.get(a.courseId!)!,
+      }));
+  }, [canvasAssignments, subjectByCanvasCourseId]);
+
+  const canvasTasksWithDateCount = useMemo(
+    () => examRows.filter((r) => r.kind === 'task').length,
+    [examRows]
+  );
 
   const userScopedExamRows = useMemo(() => {
     if (!onlyMySubjects || (userSubjectByCode.size === 0 && !subjects.some((s) => Boolean(s.examDate)))) {
@@ -229,6 +361,7 @@ export const SchedulePage: React.FC<SchedulePageProps> = ({
     return userScopedExamRows.filter((row) => {
       if (examFilter === 'all') return true;
       if (examFilter === 'upcoming') return row.daysLeft >= 0;
+      if (examFilter === 'tasks') return row.kind === 'task';
       if (examFilter === 'final_1c') return row.kind === 'final' && row.semester === 1;
       if (examFilter === 'parcial_1c') return row.kind === 'parcial' && row.semester === 1;
       if (examFilter === 'parcial_2c') return row.kind === 'parcial' && row.semester === 2;
@@ -405,34 +538,68 @@ export const SchedulePage: React.FC<SchedulePageProps> = ({
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
           <h1 className="text-2xl font-semibold tracking-tight">
-            Horarios y Exámenes · UCAM 2026/27
+            Exámenes, Tareas y Horarios · UCAM 2026/27
           </h1>
           <p className="text-sm text-zinc-500 dark:text-zinc-400 mt-1">
-            Calendario oficial de exámenes ADE Online (Parciales, Finales y Recuperación) y horario semanal en vivo desde Laurea.
+            Calendario oficial de exámenes ADE Online, entregas de Canvas LMS y horario semanal en vivo desde Laurea.
           </p>
         </div>
 
-        {matchedUserSubjectsCount > 0 && (
-          <button
-            type="button"
-            disabled={syncingDates}
-            onClick={() => void handleApplyAllOfficialDates()}
-            className="inline-flex items-center justify-center gap-2 px-4 py-2 rounded-lg text-xs font-medium bg-zinc-900 text-white hover:bg-zinc-800 dark:bg-zinc-100 dark:text-zinc-900 dark:hover:bg-zinc-200 disabled:opacity-50 transition-colors shrink-0"
-          >
-            {syncingDates ? (
-              <Loader2 className="w-3.5 h-3.5 animate-spin" />
-            ) : (
-              <RefreshCw className="w-3.5 h-3.5" />
-            )}
-            <span>Aplicar fechas oficiales a mis asignaturas ({matchedUserSubjectsCount})</span>
-          </button>
-        )}
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
+          {linkedCanvasCourseIds.length > 0 && (
+            <button
+              type="button"
+              disabled={tasksLoading}
+              onClick={() => void loadCanvasAssignments(true)}
+              className="inline-flex items-center justify-center gap-2 px-3.5 py-2 rounded-lg text-xs font-medium border border-cyan-500/30 bg-cyan-500/10 text-cyan-700 dark:text-cyan-300 hover:bg-cyan-500/15 disabled:opacity-50 transition-colors"
+            >
+              {tasksLoading ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+              ) : (
+                <ListChecks className="w-3.5 h-3.5" />
+              )}
+              <span>Sincronizar tareas Canvas</span>
+            </button>
+          )}
+
+          {matchedUserSubjectsCount > 0 && (
+            <button
+              type="button"
+              disabled={syncingDates}
+              onClick={() => void handleApplyAllOfficialDates()}
+              className="inline-flex items-center justify-center gap-2 px-4 py-2 rounded-lg text-xs font-medium bg-zinc-900 text-white hover:bg-zinc-800 dark:bg-zinc-100 dark:text-zinc-900 dark:hover:bg-zinc-200 disabled:opacity-50 transition-colors"
+            >
+              {syncingDates ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+              ) : (
+                <RefreshCw className="w-3.5 h-3.5" />
+              )}
+              <span>Aplicar fechas oficiales ({matchedUserSubjectsCount})</span>
+            </button>
+          )}
+        </div>
       </div>
 
       {banner && (
         <div className="rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-4 py-3 text-xs text-emerald-700 dark:text-emerald-400 flex items-center gap-2">
           <CheckCircle2 className="w-4 h-4 shrink-0" />
           <span>{banner}</span>
+        </div>
+      )}
+
+      {tasksError && (
+        <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 px-4 py-3 text-xs text-amber-800 dark:text-amber-300 flex items-center justify-between gap-2">
+          <span className="inline-flex items-center gap-2">
+            <AlertTriangle className="w-4 h-4 shrink-0" />
+            <span>{tasksError}</span>
+          </span>
+          <button
+            type="button"
+            onClick={() => onNavigate({ page: 'settings' })}
+            className="font-medium underline shrink-0"
+          >
+            Revisar en Ajustes
+          </button>
         </div>
       )}
 
@@ -448,7 +615,7 @@ export const SchedulePage: React.FC<SchedulePageProps> = ({
           }`}
         >
           <Calendar className="w-4 h-4" />
-          <span>Exámenes Oficiales 2026/27</span>
+          <span>Exámenes y Tareas</span>
         </button>
 
         <button
@@ -474,6 +641,13 @@ export const SchedulePage: React.FC<SchedulePageProps> = ({
                 [
                   { id: 'upcoming', label: 'Próximos' },
                   { id: 'all', label: 'Todo el curso' },
+                  {
+                    id: 'tasks',
+                    label:
+                      canvasTasksWithDateCount > 0
+                        ? `Tareas Canvas (${canvasTasksWithDateCount})`
+                        : 'Tareas Canvas',
+                  },
                   { id: 'final_1c', label: 'Finales 1C (Ene)' },
                   { id: 'parcial_2c', label: 'Parciales 2C (Mar–Abr)' },
                   { id: 'final_2c', label: 'Finales 2C (May–Jun)' },
@@ -583,7 +757,11 @@ export const SchedulePage: React.FC<SchedulePageProps> = ({
                       />
                       <div className="min-w-0">
                         <div className="flex flex-wrap items-center gap-2">
-                          {row.linkedSubject ? (
+                          {row.taskTitle ? (
+                            <span className="text-sm font-semibold text-zinc-900 dark:text-zinc-100">
+                              {row.taskTitle}
+                            </span>
+                          ) : row.linkedSubject ? (
                             <button
                               type="button"
                               onClick={(e) => {
@@ -612,6 +790,8 @@ export const SchedulePage: React.FC<SchedulePageProps> = ({
                                 ? 'bg-amber-500/15 text-amber-600 dark:text-amber-400'
                                 : row.kind === 'recuperacion'
                                 ? 'bg-purple-500/15 text-purple-600 dark:text-purple-400'
+                                : row.kind === 'task'
+                                ? 'bg-cyan-500/15 text-cyan-700 dark:text-cyan-300'
                                 : 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400'
                             }`}
                           >
@@ -623,7 +803,7 @@ export const SchedulePage: React.FC<SchedulePageProps> = ({
                             </span>
                           )}
                           <span className="text-[11px] text-zinc-400">
-                            {row.courseLabel}
+                            {row.taskTitle ? row.subjectName : row.courseLabel}
                           </span>
                         </div>
 
@@ -682,7 +862,21 @@ export const SchedulePage: React.FC<SchedulePageProps> = ({
                         <span>Editar</span>
                       </button>
 
-                      {row.linkedSubject &&
+                      {row.kind === 'task' ? (
+                        row.externalUrl ? (
+                          <a
+                            href={row.externalUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            onClick={(e) => e.stopPropagation()}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-medium border border-cyan-500/30 bg-cyan-500/10 text-cyan-700 dark:text-cyan-300 hover:bg-cyan-500/15 transition-colors"
+                          >
+                            <span>Abrir en Canvas</span>
+                            <ExternalLink className="w-3 h-3" />
+                          </a>
+                        ) : null
+                      ) : (
+                        row.linkedSubject &&
                         (isActiveInPlanner ? (
                           <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-medium bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20">
                             <Check className="w-3 h-3" />
@@ -699,11 +893,53 @@ export const SchedulePage: React.FC<SchedulePageProps> = ({
                           >
                             Usar en planificador
                           </button>
-                        ))}
+                        ))
+                      )}
                     </div>
                   </div>
                 );
               })}
+            </div>
+          )}
+
+          {/* Tareas de Canvas sin fecha límite publicada (visibles bajo el filtro Tareas Canvas) */}
+          {examFilter === 'tasks' && undatedCanvasTasks.length > 0 && (
+            <div className="rounded-xl border border-[#E4E4E7] dark:border-[#27272A] bg-white dark:bg-[#18181B] overflow-hidden">
+              <div className="px-4 py-2.5 bg-[#FAFAFA] dark:bg-[#09090B] border-b border-[#E4E4E7] dark:border-[#27272A]">
+                <p className="text-xs font-semibold uppercase tracking-wider text-zinc-400">
+                  Tareas de Canvas sin fecha límite publicada ({undatedCanvasTasks.length})
+                </p>
+              </div>
+              <div className="divide-y divide-[#E4E4E7] dark:divide-[#27272A]">
+                {undatedCanvasTasks.map(({ assignment, subject }) => (
+                  <div
+                    key={assignment.id}
+                    className="px-4 py-3 flex items-center justify-between gap-3 text-xs"
+                  >
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <span
+                        className="w-2 h-2 rounded-full shrink-0"
+                        style={{ backgroundColor: subject.color }}
+                      />
+                      <div className="min-w-0">
+                        <p className="font-medium truncate">{assignment.name}</p>
+                        <p className="text-[11px] text-zinc-500">{subject.name}</p>
+                      </div>
+                    </div>
+                    {assignment.htmlUrl && (
+                      <a
+                        href={assignment.htmlUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-[#E4E4E7] dark:border-[#27272A] hover:bg-zinc-100 dark:hover:bg-zinc-800 shrink-0"
+                      >
+                        <span>Canvas</span>
+                        <ExternalLink className="w-3 h-3" />
+                      </a>
+                    )}
+                  </div>
+                ))}
+              </div>
             </div>
           )}
 

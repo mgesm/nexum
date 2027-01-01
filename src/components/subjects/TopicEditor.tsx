@@ -21,6 +21,7 @@ import {
 import { saveFlashcardsBatch, saveTopic } from '../../db/database';
 import type {
   AppRoute,
+  CanvasPageContent,
   Flashcard,
   KeyFormula,
   Subject,
@@ -261,6 +262,18 @@ export const TopicEditor: React.FC<TopicEditorProps> = ({
     });
     isDirtyRef.current = false;
     showSuccess('Tarea de Canvas añadida a la checklist del tema.');
+  };
+
+  const handleImportCanvasPage = async (page: CanvasPageContent) => {
+    const separator = draftMarkdown.trim() ? '\n\n---\n\n' : '';
+    const linkLine = page.htmlUrl
+      ? `\n\n[Abrir página original en Canvas](${page.htmlUrl})`
+      : '';
+    const appended = `${draftMarkdown.trim()}${separator}## ${page.title}\n\n${
+      page.markdown || '_Página sin texto._'
+    }${linkLine}`;
+    await persistMarkdownImmediately(appended);
+    showSuccess(`Página "${page.title}" importada desde Canvas.`);
   };
 
   const handleInsertPdfIntoNotes = async () => {
@@ -1052,6 +1065,7 @@ export const TopicEditor: React.FC<TopicEditorProps> = ({
         subject={subject}
         onClose={() => setCanvasPickerOpen(false)}
         onPdfDownloaded={(file) => void processPdfFile(file)}
+        onPageImported={handleImportCanvasPage}
         onAddAssignmentAsSubTask={handleAddCanvasAssignmentSubTask}
         onNavigate={onNavigate}
       />

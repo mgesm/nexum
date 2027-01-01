@@ -5,6 +5,7 @@ import {
   ChevronLeft,
   ChevronRight,
   Clock,
+  ExternalLink,
   MapPin,
   Pencil,
   Sparkles,
@@ -21,15 +22,18 @@ export interface CalendarExamItem {
   overrideKey: string;
   laureaCode: string;
   subjectName: string;
+  taskTitle?: string;
   courseLabel: string;
   semester: 1 | 2;
-  kind: ExamCallKind | 'custom';
+  kind: ExamCallKind | 'custom' | 'task';
   kindLabel: string;
   slot: OfficialExamSlot;
   officialSlot?: OfficialExamSlot;
   isEdited?: boolean;
   daysLeft: number;
   linkedSubject?: Subject;
+  externalUrl?: string | null;
+  pointsPossible?: number | null;
 }
 
 interface ExamCalendarViewProps {
@@ -110,6 +114,13 @@ function getKindColors(kind: CalendarExamItem['kind']) {
       pill: 'bg-purple-500/15 text-purple-700 dark:text-purple-300 border-purple-500/25',
       dot: 'bg-purple-500',
       badge: 'bg-purple-500/15 text-purple-600 dark:text-purple-400',
+    };
+  }
+  if (kind === 'task') {
+    return {
+      pill: 'bg-cyan-500/15 text-cyan-800 dark:text-cyan-300 border-cyan-500/30',
+      dot: 'bg-cyan-500',
+      badge: 'bg-cyan-500/15 text-cyan-700 dark:text-cyan-300',
     };
   }
   return {
@@ -371,6 +382,7 @@ export const ExamCalendarView: React.FC<ExamCalendarViewProps> = ({
             const hasFinal = items.some((e) => e.kind === 'final');
             const hasParcial = items.some((e) => e.kind === 'parcial');
             const hasRecup = items.some((e) => e.kind === 'recuperacion');
+            const hasTask = items.some((e) => e.kind === 'task');
 
             let dayBg = '';
             if (hasExams) {
@@ -380,6 +392,8 @@ export const ExamCalendarView: React.FC<ExamCalendarViewProps> = ({
                 dayBg = 'bg-amber-500/20 text-amber-700 dark:text-amber-300 font-semibold';
               } else if (hasRecup) {
                 dayBg = 'bg-purple-500/20 text-purple-700 dark:text-purple-300 font-semibold';
+              } else if (hasTask) {
+                dayBg = 'bg-cyan-500/20 text-cyan-800 dark:text-cyan-300 font-semibold';
               } else {
                 dayBg = 'bg-emerald-500/20 text-emerald-700 dark:text-emerald-300 font-semibold';
               }
@@ -583,6 +597,10 @@ export const ExamCalendarView: React.FC<ExamCalendarViewProps> = ({
               <span className="w-2 h-2 rounded-full bg-purple-500" />
               Recuperación
             </span>
+            <span className="inline-flex items-center gap-1">
+              <span className="w-2 h-2 rounded-full bg-cyan-500" />
+              Tarea Canvas
+            </span>
           </div>
         </div>
       </div>
@@ -698,7 +716,9 @@ export const ExamCalendarView: React.FC<ExamCalendarViewProps> = ({
                           <span className="font-mono opacity-80 shrink-0">
                             {shortStartHour(item.slot.time)}
                           </span>
-                          <span className="truncate font-medium">{item.subjectName}</span>
+                          <span className="truncate font-medium">
+                            {item.taskTitle ?? item.subjectName}
+                          </span>
                           {item.isEdited && (
                             <Pencil className="w-2.5 h-2.5 shrink-0 opacity-80 ml-auto" />
                           )}
@@ -819,10 +839,12 @@ export const ExamCalendarView: React.FC<ExamCalendarViewProps> = ({
                               </span>
                             </div>
                             <p className="font-semibold leading-snug text-zinc-900 dark:text-zinc-100">
-                              {item.subjectName}
+                              {item.taskTitle ?? item.subjectName}
                             </p>
                             <div className="flex flex-wrap items-center gap-1.5 text-[10px] opacity-85">
-                              <span>{item.kindLabel}</span>
+                              <span>
+                                {item.kind === 'task' ? item.subjectName : item.kindLabel}
+                              </span>
                               {item.slot.room && <span>· {item.slot.room}</span>}
                             </div>
                             {item.slot.note && (
@@ -868,7 +890,7 @@ export const ExamCalendarView: React.FC<ExamCalendarViewProps> = ({
             </div>
             <span className="text-xs text-zinc-500 font-mono">
               {selectedDayExams.length}{' '}
-              {selectedDayExams.length === 1 ? 'examen' : 'exámenes'}
+              {selectedDayExams.length === 1 ? 'evento' : 'eventos'}
             </span>
           </div>
 
@@ -907,7 +929,11 @@ export const ExamCalendarView: React.FC<ExamCalendarViewProps> = ({
                       />
                       <div className="min-w-0">
                         <div className="flex flex-wrap items-center gap-2">
-                          {row.linkedSubject ? (
+                          {row.taskTitle ? (
+                            <span className="text-sm font-semibold text-zinc-900 dark:text-zinc-100">
+                              {row.taskTitle}
+                            </span>
+                          ) : row.linkedSubject ? (
                             <button
                               type="button"
                               onClick={(e) => {
@@ -939,7 +965,7 @@ export const ExamCalendarView: React.FC<ExamCalendarViewProps> = ({
                             </span>
                           )}
                           <span className="text-[11px] text-zinc-400">
-                            {row.courseLabel}
+                            {row.taskTitle ? row.subjectName : row.courseLabel}
                           </span>
                         </div>
 
@@ -995,7 +1021,21 @@ export const ExamCalendarView: React.FC<ExamCalendarViewProps> = ({
                         <span>Editar</span>
                       </button>
 
-                      {row.linkedSubject &&
+                      {row.kind === 'task' ? (
+                        row.externalUrl ? (
+                          <a
+                            href={row.externalUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            onClick={(e) => e.stopPropagation()}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-medium border border-cyan-500/30 bg-cyan-500/10 text-cyan-700 dark:text-cyan-300 hover:bg-cyan-500/15 transition-colors"
+                          >
+                            <span>Abrir en Canvas</span>
+                            <ExternalLink className="w-3 h-3" />
+                          </a>
+                        ) : null
+                      ) : (
+                        row.linkedSubject &&
                         (isActiveInPlanner ? (
                           <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-medium bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20">
                             <Check className="w-3 h-3" />
@@ -1012,7 +1052,8 @@ export const ExamCalendarView: React.FC<ExamCalendarViewProps> = ({
                           >
                             Usar en planificador
                           </button>
-                        ))}
+                        ))
+                      )}
                     </div>
                   </div>
                 );

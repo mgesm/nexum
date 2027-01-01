@@ -67,7 +67,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
     target: AppRoute;
   }[] = [
     { id: 'dashboard', label: 'Command Center', icon: LayoutDashboard, target: { page: 'dashboard' } },
-    { id: 'schedule', label: 'Horarios y Exámenes', icon: CalendarDays, target: { page: 'schedule' } },
+    { id: 'schedule', label: 'Exámenes y Tareas', icon: CalendarDays, target: { page: 'schedule' } },
     { id: 'flashcards', label: 'Flashcards & Test', icon: Layers, target: { page: 'flashcards' } },
     { id: 'analytics', label: 'Analítica & Foco', icon: BarChart3, target: { page: 'analytics' } },
     { id: 'settings', label: 'Ajustes', icon: Settings, target: { page: 'settings' } },

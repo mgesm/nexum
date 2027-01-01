@@ -1,10 +1,12 @@
 import React, { useEffect, useState } from 'react';
 import {
   AlertTriangle,
+  BookOpen,
   Calendar,
   ChevronDown,
   ChevronRight,
   CloudDownload,
+  Download,
   ExternalLink,
   FileText,
   FolderOpen,
@@ -18,11 +20,15 @@ import type {
   AppRoute,
   CanvasAssignment,
   CanvasModule,
+  CanvasPageContent,
   Subject,
 } from '../../types/study';
 import {
+  downloadCanvasFile,
   downloadCanvasPdfAsFile,
   fetchCanvasCourseDetails,
+  fetchCanvasPage,
+  triggerBrowserFileDownload,
   UcamProxyError,
 } from '../../utils/ucamClient';
 
@@ -31,6 +37,7 @@ interface CanvasModulePickerProps {
   subject: Subject;
   onClose: () => void;
   onPdfDownloaded: (file: File) => void;
+  onPageImported?: (page: CanvasPageContent) => Promise<void> | void;
   onAddAssignmentAsSubTask?: (title: string) => Promise<void>;
   onNavigate: (route: AppRoute) => void;
 }
@@ -40,6 +47,7 @@ export const CanvasModulePicker: React.FC<CanvasModulePickerProps> = ({
   subject,
   onClose,
   onPdfDownloaded,
+  onPageImported,
   onAddAssignmentAsSubTask,
   onNavigate,
 }) => {
@@ -49,6 +57,7 @@ export const CanvasModulePicker: React.FC<CanvasModulePickerProps> = ({
   const [assignments, setAssignments] = useState<CanvasAssignment[]>([]);
   const [expandedModules, setExpandedModules] = useState<Set<string>>(new Set());
   const [downloadingFileId, setDownloadingFileId] = useState<string | null>(null);
+  const [importingPageId, setImportingPageId] = useState<string | null>(null);
   const [addedAssignmentIds, setAddedAssignmentIds] = useState<Set<string>>(new Set());
   const [error, setError] = useState<{ message: string; expired: boolean } | null>(null);
 
@@ -122,6 +131,46 @@ export const CanvasModulePicker: React.FC<CanvasModulePickerProps> = ({
     }
   };
 
+  const handleDownloadOtherFile = async (fileId: string) => {
+    setDownloadingFileId(fileId);
+    setError(null);
+    try {
+      const file = await downloadCanvasFile(fileId, subject.canvasCourseId);
+      triggerBrowserFileDownload(file);
+    } catch (err) {
+      setError({
+        message:
+          err instanceof Error
+            ? err.message
+            : 'No se pudo descargar el archivo desde Canvas.',
+        expired: err instanceof UcamProxyError && err.status === 401,
+      });
+    } finally {
+      setDownloadingFileId(null);
+    }
+  };
+
+  const handleImportPage = async (itemId: string, pageUrl: string) => {
+    if (!subject.canvasCourseId || !onPageImported) return;
+    setImportingPageId(itemId);
+    setError(null);
+    try {
+      const page = await fetchCanvasPage(subject.canvasCourseId, pageUrl);
+      await onPageImported(page);
+      onClose();
+    } catch (err) {
+      setError({
+        message:
+          err instanceof Error
+            ? err.message
+            : 'No se pudo leer la página desde Canvas.',
+        expired: err instanceof UcamProxyError && err.status === 401,
+      });
+    } finally {
+      setImportingPageId(null);
+    }
+  };
+
   const handleAddSubTask = async (a: CanvasAssignment) => {
     if (!onAddAssignmentAsSubTask) return;
     const dueLabel = a.dueAt
@@ -136,7 +185,7 @@ export const CanvasModulePicker: React.FC<CanvasModulePickerProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-black/60 backdrop-blur-xs"
+      className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-black/60 backdrop-blur-sm"
       onClick={onClose}
       role="dialog"
       aria-modal="true"
@@ -288,6 +337,41 @@ export const CanvasModulePicker: React.FC<CanvasModulePickerProps> = ({
                                       <CloudDownload className="w-3 h-3" />
                                     )}
                                     <span>Extraer PDF</span>
+                                  </button>
+                                ) : item.type === 'File' && item.fileId ? (
+                                  <button
+                                    type="button"
+                                    disabled={downloadingFileId !== null}
+                                    onClick={() => void handleDownloadOtherFile(item.fileId!)}
+                                    className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-medium border border-amber-500/30 bg-amber-500/10 text-amber-700 dark:text-amber-300 hover:bg-amber-500/15 disabled:opacity-50"
+                                  >
+                                    {downloadingFileId === item.fileId ? (
+                                      <Loader2 className="w-3 h-3 animate-spin" />
+                                    ) : (
+                                      <Download className="w-3 h-3" />
+                                    )}
+                                    <span>
+                                      Descargar{' '}
+                                      {item.fileExtension
+                                        ? `.${item.fileExtension}`
+                                        : 'archivo'}
+                                    </span>
+                                  </button>
+                                ) : item.type === 'Page' && item.pageUrl && onPageImported ? (
+                                  <button
+                                    type="button"
+                                    disabled={importingPageId !== null}
+                                    onClick={() =>
+                                      void handleImportPage(item.id, item.pageUrl!)
+                                    }
+                                    className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-medium bg-emerald-600 text-white hover:bg-emerald-700 disabled:opacity-50"
+                                  >
+                                    {importingPageId === item.id ? (
+                                      <Loader2 className="w-3 h-3 animate-spin" />
+                                    ) : (
+                                      <BookOpen className="w-3 h-3" />
+                                    )}
+                                    <span>Insertar página</span>
                                   </button>
                                 ) : item.htmlUrl || item.externalUrl ? (
                                   <a

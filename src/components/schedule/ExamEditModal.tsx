@@ -51,7 +51,9 @@ export const ExamEditModal: React.FC<ExamEditModalProps> = ({
     setRoom(exam.slot.room ?? '');
     setNote(exam.slot.note ?? '');
     const isCurrentlyInPlanner = Boolean(
-      exam.linkedSubject && exam.linkedSubject.examDate === exam.slot.date
+      exam.kind !== 'task' &&
+        exam.linkedSubject &&
+        exam.linkedSubject.examDate === exam.slot.date
     );
     setSyncToPlanner(exam.kind === 'custom' || isCurrentlyInPlanner);
     setError(null);
@@ -68,7 +70,7 @@ export const ExamEditModal: React.FC<ExamEditModalProps> = ({
 
   if (!exam) return null;
 
-  const isOfficial = exam.kind !== 'custom';
+  const isOfficial = exam.kind !== 'custom' && exam.kind !== 'task';
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -122,7 +124,7 @@ export const ExamEditModal: React.FC<ExamEditModalProps> = ({
           <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-2">
               <h2 className="text-base font-semibold tracking-tight truncate">
-                Editar examen
+                {exam.kind === 'task' ? 'Editar entrega Canvas' : 'Editar examen'}
               </h2>
               <span
                 className={`px-2 py-0.5 rounded-full text-[10px] font-semibold ${
@@ -132,6 +134,8 @@ export const ExamEditModal: React.FC<ExamEditModalProps> = ({
                     ? 'bg-amber-500/15 text-amber-600 dark:text-amber-400'
                     : exam.kind === 'recuperacion'
                     ? 'bg-purple-500/15 text-purple-600 dark:text-purple-400'
+                    : exam.kind === 'task'
+                    ? 'bg-cyan-500/15 text-cyan-700 dark:text-cyan-300'
                     : 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400'
                 }`}
               >
@@ -139,7 +143,7 @@ export const ExamEditModal: React.FC<ExamEditModalProps> = ({
               </span>
             </div>
             <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-0.5 truncate">
-              {exam.subjectName} · {exam.courseLabel}
+              {exam.taskTitle ? `${exam.taskTitle} · ${exam.subjectName}` : `${exam.subjectName} · ${exam.courseLabel}`}
             </p>
           </div>
           <button
@@ -265,8 +269,8 @@ export const ExamEditModal: React.FC<ExamEditModalProps> = ({
             />
           </div>
 
-          {/* Sincronizar con planificador de la asignatura */}
-          {exam.linkedSubject && (
+          {/* Sincronizar con planificador de la asignatura (solo para exámenes, nunca para tareas) */}
+          {exam.linkedSubject && exam.kind !== 'task' && (
             <label className="flex items-start gap-2.5 rounded-xl border border-[#E4E4E7] dark:border-[#27272A] bg-[#FAFAFA] dark:bg-[#09090B] p-3 text-xs cursor-pointer">
               <input
                 type="checkbox"
@@ -289,7 +293,7 @@ export const ExamEditModal: React.FC<ExamEditModalProps> = ({
           {/* Botones */}
           <div className="pt-2 flex flex-wrap items-center justify-between gap-2 border-t border-[#E4E4E7] dark:border-[#27272A]">
             <div>
-              {isOfficial && exam.isEdited && (
+              {exam.isEdited && exam.kind !== 'custom' && (
                 <button
                   type="button"
                   disabled={restoring || saving}
@@ -297,7 +301,9 @@ export const ExamEditModal: React.FC<ExamEditModalProps> = ({
                   className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-medium text-amber-700 dark:text-amber-400 hover:bg-amber-500/10 transition-colors disabled:opacity-50"
                 >
                   <RotateCcw className="w-3.5 h-3.5" />
-                  <span>Restaurar oficial</span>
+                  <span>
+                    {exam.kind === 'task' ? 'Restaurar Canvas' : 'Restaurar oficial'}
+                  </span>
                 </button>
               )}
             </div>

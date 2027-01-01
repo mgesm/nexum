@@ -24,6 +24,7 @@ import {
 } from 'lucide-react';
 import { CheatSheetView } from '../components/subjects/CheatSheetView';
 import { TopicEditor } from '../components/subjects/TopicEditor';
+import { CanvasMaterialsPanel } from '../components/ucam/CanvasMaterialsPanel';
 import { matchCanvasCourseToCatalog } from '../data/ucamCatalog';
 import {
   findMatchingOfficialSlot,
@@ -557,6 +558,16 @@ export const SubjectDetailPage: React.FC<SubjectDetailPageProps> = ({
       {/* Contenido de la pestaña activa */}
       {activeTab === 'syllabus' && (
         <div className="space-y-4">
+          {/* Materiales del Aula Virtual Canvas visibles al entrar en la asignatura */}
+          <CanvasMaterialsPanel
+            subject={subject}
+            topics={orderedTopics}
+            onNavigate={onNavigate}
+            onImportCompleteNotice={(text) =>
+              setGuideNotice({ type: 'success', text })
+            }
+          />
+
           {/* Añadir nuevo tema */}
           <form onSubmit={handleCreateTopic} className="flex flex-col sm:flex-row gap-2">
             <input

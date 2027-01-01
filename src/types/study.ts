@@ -1,5 +1,5 @@
-export const APP_VERSION = '2027.01.01.9';
-export const APP_PUBLISHED_AT = '2027-01-01 18:10 CET';
+export const APP_VERSION = '2027.01.01.10';
+export const APP_PUBLISHED_AT = '2027-01-01 18:22 CET';
 
 export type SubjectType = 'quantitative' | 'theoretical';
 export type TopicStatus = 'not_started' | 'reading' | 'reviewing' | 'mastered';
@@ -194,9 +194,12 @@ export interface CanvasCourse {
 export interface CanvasModuleItem {
   id: string;
   title: string;
-  type: 'File' | 'Page' | 'Assignment' | 'ExternalUrl' | string;
+  type: 'File' | 'Page' | 'Assignment' | 'ExternalUrl' | 'Quiz' | 'Discussion' | string;
   fileId?: string;
+  fileExtension?: string;
   isPdf?: boolean;
+  isDownloadable?: boolean;
+  pageUrl?: string;
   htmlUrl: string | null;
   externalUrl: string | null;
 }
@@ -208,12 +211,21 @@ export interface CanvasModule {
   items: CanvasModuleItem[];
 }
 
+export interface CanvasPageContent {
+  title: string;
+  markdown: string;
+  htmlUrl: string | null;
+  updatedAt: string | null;
+}
+
 export interface CanvasAssignment {
   id: string;
+  courseId?: string;
   name: string;
   dueAt: string | null;
   pointsPossible: number | null;
   htmlUrl: string | null;
+  descriptionSnippet?: string;
 }
 
 export interface ParsedIcsEvent {
