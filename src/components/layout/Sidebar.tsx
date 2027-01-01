@@ -17,6 +17,7 @@ import {
 } from 'lucide-react';
 import { formatTimerClock, useTimer } from '../../context/TimerContext';
 import type { AppRoute, Subject, SyncState } from '../../types/study';
+import { NexumLogo } from '../brand/NexumBrand';
 
 interface SidebarProps {
   route: AppRoute;
@@ -84,11 +85,10 @@ export const Sidebar: React.FC<SidebarProps> = ({
         <button
           type="button"
           onClick={() => onNavigate({ page: 'dashboard' })}
-          className="flex items-baseline gap-0.5 font-bold tracking-tight text-lg select-none focus:outline-none"
+          className="flex items-center select-none focus:outline-none"
           title="Ir al Command Center"
         >
-          <span>{collapsed ? 'n' : 'nexum'}</span>
-          <span className="text-blue-500">.</span>
+          <NexumLogo variant={collapsed ? 'icon' : 'sidebar'} />
         </button>
 
         <button

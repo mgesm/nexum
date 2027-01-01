@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { Eye, EyeOff, Loader2, Lock, Mail, ShieldCheck } from 'lucide-react';
 import { isSupabaseConfigured, supabase } from '../../db/supabaseClient';
+import { NexumLogo } from '../brand/NexumBrand';
 
 function translateAuthError(message: string): string {
   const lower = message.toLowerCase();
@@ -83,13 +84,10 @@ export const AuthScreen: React.FC = () => {
   return (
     <div className="min-h-screen flex flex-col justify-center items-center px-4 py-10 bg-[#FAFAFA] text-[#09090B] dark:bg-[#09090B] dark:text-[#FAFAFA]">
       <div className="w-full max-w-sm">
-        {/* Marca minimalista */}
+        {/* Marca geométrica extendida */}
         <div className="mb-8 text-center">
-          <div className="inline-flex items-baseline gap-0.5 text-3xl font-bold tracking-tight select-none">
-            <span>nexum</span>
-            <span className="text-blue-500">.</span>
-          </div>
-          <p className="mt-2 text-sm text-zinc-500 dark:text-zinc-400">
+          <NexumLogo variant="auth" />
+          <p className="mt-3 text-sm text-zinc-500 dark:text-zinc-400">
             Command Center de Estudio Universitario · ADE
           </p>
         </div>

@@ -9,6 +9,7 @@ import {
   Timer,
 } from 'lucide-react';
 import { AuthScreen } from './components/auth/AuthScreen';
+import { NexumLogo } from './components/brand/NexumBrand';
 import { MobileNav } from './components/layout/MobileNav';
 import { Sidebar } from './components/layout/Sidebar';
 import { SubjectModal } from './components/subjects/SubjectModal';
@@ -210,10 +211,10 @@ export const App: React.FC = () => {
             <button
               type="button"
               onClick={() => navigate({ page: 'dashboard' })}
-              className="flex items-baseline gap-0.5 font-bold tracking-tight text-lg"
+              className="flex items-center focus:outline-none"
+              aria-label="Ir al Command Center de Nexum"
             >
-              <span>nexum</span>
-              <span className="text-blue-500">.</span>
+              <NexumLogo variant="mobile" />
             </button>
 
             <div className="flex items-center gap-1.5">
