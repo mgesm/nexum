@@ -1,0 +1,19 @@
+{
+  "name": "Nexum — Estudio ADE",
+  "short_name": "Nexum",
+  "description": "Dashboard de estudio universitario ADE con sincronización multidispositivo.",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#09090B",
+  "theme_color": "#09090B",
+  "orientation": "portrait-primary",
+  "icons": [
+    {
+      "src": "./icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

@@ -1,0 +1,69 @@
+# Nexum — Contexto técnico y operativo
+
+> **Versión del documento:** 1.0  
+> **Última actualización:** 2027-01-01  
+> **Versión de aplicación (`APP_VERSION`):** `2027.01.01.1`  
+> **Repositorio:** `mgesm/nexum` (rama `main`)  
+> **Producción:** https://mgesm.github.io/nexum/  
+> **Supabase:** proyecto `bpwwjfibxjvrkodhvthe` (`habtrack`, tablas aisladas `nexum_*`)
+
+## Instrucción obligatoria para cualquier chat nuevo
+
+1. Lee este documento completo antes de modificar código, migraciones o despliegue.
+2. Contrasta con el código actual y con el estado remoto en GitHub (`mgesm/nexum`) y Supabase (`bpwwjfibxjvrkodhvthe`).
+3. **Nunca** anotes aquí secretos, claves privadas, tokens, `service_role` keys ni `geminiApiKey`.
+4. **Aislamiento en Supabase:** el proyecto `bpwwjfibxjvrkodhvthe` aloja también tablas de `habtrack`. **Jamás** modifiques, borres ni alteres políticas de tablas que no empiecen por `nexum_`.
+5. Tras cada cambio funcional, técnico o publicación, actualiza `APP_VERSION`, `APP_PUBLISHED_AT`, las secciones afectadas y el changelog de este archivo.
+
+---
+
+## 1. Qué es Nexum
+
+**Nexum** es un dashboard de estudio universitario (orientado al grado en ADE: asignaturas cuantitativas como Econometría/Estadística y teóricas/jurídicas como Derecho del Trabajo) diseñado bajo filosofía **Local-First + sincronización multidispositivo**:
+
+- **Almacenamiento local inmediato:** IndexedDB mediante Dexie.js (`NexumDB`), permitiendo uso instantáneo y offline en PC y iPhone (PWA instalable).
+- **Sincronización en la nube:** Supabase Auth (Email + Contraseña), Postgres con RLS estricto (`(select auth.uid()) = user_id`), borrado lógico (`deleted_at`), cola offline idempotente (`syncQueue`) y suscripción Realtime.
+- **Matemáticas y documentos:** soporte nativo Markdown + GFM + KaTeX (`$...$` y `$$...$$`), extracción local de texto desde PDFs (`pdfjs-dist` con Web Worker ESM) e integración opcional con la API REST de Google Gemini (`geminiApiKey` almacenada **exclusivamente en local**).
+- **Planificación y foco:** algoritmo de urgencia de exámenes + alerta de Curva del Olvido ($\ge 7$ días), repetición espaciada SM-2 + modo test, temporizador Deep Work / Pomodoro con Modo Zen y analítica con Recharts.
+
+---
+
+## 2. Stack y Estructura
+
+- **Frontend:** Vite + React 18 + TypeScript estricto + Tailwind CSS (`darkMode: 'class'`, paleta Linear/Notion `#09090B` / `#FAFAFA`).
+- **Enrutado:** Hash URL ligero (`useHashRoute`: `#/`, `#/subject/:id`, `#/flashcards`, `#/analytics`, `#/settings`), 100% compatible con la subruta `/nexum/` de GitHub Pages.
+- **CI/CD:** `.github/workflows/deploy.yml` compila en push a `main` inyectando variables públicas del repositorio (`VITE_BASE_PATH`, `VITE_SUPABASE_URL`, `VITE_SUPABASE_ANON_KEY`) y despliega en GitHub Pages (`build_type: workflow`).
+
+---
+
+## 3. Esquema Supabase (`bpwwjfibxjvrkodhvthe`)
+
+Migración aplicada: `supabase/migrations/0001_nexum_initial_schema.sql` (`nexum_initial_schema`).
+
+| Tabla | Clave primaria | Propósito y seguridad |
+|---|---|---|
+| `public.nexum_subjects` | `id (uuid)` | Asignaturas (`quantitative` / `theoretical`), color, fecha y peso de examen, `deleted_at`. RLS por `user_id`. |
+| `public.nexum_topics` | `id (uuid)` | Temas ordenados (`order_index`), semáforo (`status`), `summary_markdown`, `key_formulas (jsonb)`, `sub_tasks (jsonb)`, `deleted_at`. RLS por `user_id`. |
+| `public.nexum_flashcards` | `id (uuid)` | Tarjetas Markdown+LaTeX con estado SM-2 (`ease_factor`, `interval_days`, `repetitions`, `next_review_date`), `deleted_at`. RLS por `user_id`. |
+| `public.nexum_study_sessions` | `id (uuid)` | Sesiones Pomodoro / Libre registradas para racha y analítica, `deleted_at`. RLS por `user_id`. |
+| `public.nexum_user_config` | `user_id (uuid)` | Preferencias sincronizadas (`gemini_model`, tiempos Pomodoro, `daily_goal_minutes`, `theme`). **No incluye `gemini_api_key`**. |
+
+Todas las tablas cuentan con trigger `trg_nexum_*_updated_at` (`public.nexum_set_updated_at()`, `search_path = public`) y están añadidas a la publicación `supabase_realtime`.
+
+---
+
+## 4. Plan de Fases
+
+- [x] **Fase 1 (Carbon):** Provisionamiento GitHub + Supabase (`nexum_*` + RLS + Realtime), arquitectura Vite/TS/Tailwind, Dexie + motor `sync.ts` + `seedData.ts`, `AuthScreen` y layout responsive (`Sidebar` + `MobileNav`).
+- [ ] **Fase 2 (Neon):** `planner.ts` (urgencia y curva del olvido), `DashboardPage`, `SubjectModal` y vista de `Temario` en `SubjectDetailPage`.
+- [ ] **Fase 3 (Carbon):** `MathMarkdown`, `pdfExtractor` (worker `pdfjs-dist`), `geminiClient`, `TopicEditor` y `CheatSheetView` (`@media print`).
+- [ ] **Fase 4 (Neon):** `spacedRepetition` (SM-2), `FlashcardsPage` (`StudyDeck` + `QuizMode`), `TimerContext`, `FocusTimer`, `ZenModeOverlay` y `AnalyticsPage` (Recharts).
+- [ ] **Fase 5 (Helium):** `SettingsPage`, `backup.ts` (JSON), auditoría final y despliegue verificado en `https://mgesm.github.io/nexum/`.
+
+---
+
+## 5. Changelog
+
+| Fecha | Fase / Versión | Cambios | Validación |
+|---|---|---|---|
+| 2027-01-01 | Fase 1 (`2027.01.01.1`) | Creación de `mgesm/nexum`, configuración de GitHub Pages y variables de Actions, migración `nexum_initial_schema` en Supabase `bpwwjfibxjvrkodhvthe`, base Vite+React+TS+Tailwind, Dexie + motor de sincronización bidireccional/offline/Realtime, semilla protegida multidispositivo, pantalla de acceso Auth y layout responsive PC/iPhone. | `tsc --noEmit`, `npm run build` con `VITE_BASE_PATH=/nexum/` y `get_advisors` en Supabase sin alertas en `nexum_*`. |
