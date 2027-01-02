@@ -1,4 +1,8 @@
-import { normalizeAcademicText, type UcamCatalogEntry } from '../data/ucamCatalog';
+import {
+  matchCanvasCourseToCatalog,
+  normalizeAcademicText,
+  type UcamCatalogEntry,
+} from '../data/ucamCatalog';
 import {
   getNextOfficialExamSlot,
   resolveSubjectLaureaCode,
@@ -189,6 +193,82 @@ export async function fetchAllCanvasAssignments(
   const list = res.assignments ?? [];
   saveCachedAssignments(list);
   return list;
+}
+
+/**
+ * Re-vincula automáticamente `canvasCourseId` y `laureaCode` en las asignaturas del usuario
+ * comparándolas contra sus cursos activos de Canvas LMS (por código Laurea o nombre normalizado).
+ * Devuelve el número de asignaturas actualizadas y la lista completa de `canvasCourseId` vinculados.
+ */
+export async function autoRelinkSubjectsWithCanvas(
+  subjects: Subject[]
+): Promise<{ relinkedCount: number; linkedCourseIds: string[] }> {
+  const courses = await fetchCanvasCourses();
+  const activeCourses = courses.filter((c) => !c.isInstitutional);
+
+  // Construir índices de cursos de Canvas por laureaCode y por nombre normalizado
+  const courseByLaurea = new Map<string, CanvasCourse>();
+  const courseByNormName = new Map<string, CanvasCourse>();
+
+  for (const c of activeCourses) {
+    const cleanName = c.name.split('-G ADE')[0].trim();
+    courseByNormName.set(normalizeAcademicText(cleanName), c);
+    courseByNormName.set(normalizeAcademicText(c.name), c);
+    const catalog = matchCanvasCourseToCatalog(c.name, c.courseCode);
+    if (catalog) {
+      courseByLaurea.set(catalog.laureaCode, c);
+      courseByNormName.set(normalizeAcademicText(catalog.name), c);
+      for (const alias of catalog.canvasAliases ?? []) {
+        courseByNormName.set(normalizeAcademicText(alias), c);
+      }
+    }
+  }
+
+  let relinkedCount = 0;
+  const linkedIds = new Set<string>();
+
+  for (const subj of subjects) {
+    if (subj.canvasCourseId) {
+      linkedIds.add(subj.canvasCourseId);
+    }
+
+    const detectedLaurea =
+      subj.laureaCode ||
+      subj.code?.match(/^UCAM-(\d{4,6})$/)?.[1] ||
+      resolveSubjectLaureaCode(subj) ||
+      undefined;
+
+    const matchedCourse =
+      (subj.canvasCourseId
+        ? activeCourses.find((c) => c.id === subj.canvasCourseId)
+        : undefined) ||
+      (detectedLaurea ? courseByLaurea.get(detectedLaurea) : undefined) ||
+      courseByNormName.get(normalizeAcademicText(subj.name));
+
+    const nextCanvasId = subj.canvasCourseId || matchedCourse?.id;
+    const nextLaurea = subj.laureaCode || detectedLaurea;
+    const nextIcs = subj.calendarIcsUrl || matchedCourse?.calendarIcs || undefined;
+
+    if (nextCanvasId) {
+      linkedIds.add(nextCanvasId);
+    }
+
+    if (
+      nextCanvasId !== subj.canvasCourseId ||
+      nextLaurea !== subj.laureaCode ||
+      nextIcs !== subj.calendarIcsUrl
+    ) {
+      await saveSubject({
+        ...subj,
+        canvasCourseId: nextCanvasId,
+        laureaCode: nextLaurea,
+        calendarIcsUrl: nextIcs,
+      });
+      relinkedCount += 1;
+    }
+  }
+
+  return { relinkedCount, linkedCourseIds: [...linkedIds] };
 }
 
 const ASSIGNMENTS_CACHE_KEY = 'nexum_canvas_assignments_cache_v1';

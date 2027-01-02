@@ -39,7 +39,10 @@ import { SchedulePage } from './pages/SchedulePage';
 import { SettingsPage } from './pages/SettingsPage';
 import { SubjectDetailPage } from './pages/SubjectDetailPage';
 import type { CanvasCredentialsStatus, Subject } from './types/study';
-import { getCanvasStatus } from './utils/ucamClient';
+import {
+  autoRelinkSubjectsWithCanvas,
+  getCanvasStatus,
+} from './utils/ucamClient';
 
 const MobileTimerPill: React.FC = () => {
   const timer = useTimer();
@@ -144,6 +147,30 @@ export const App: React.FC = () => {
       cancelled = true;
     };
   }, [effectiveUserId, session?.access_token]);
+
+  // Re-vinculación silenciosa única por sesión si hay asignaturas sin canvasCourseId pero Canvas está conectado
+  const [autoRelinkAttempted, setAutoRelinkAttempted] = useState(false);
+
+  useEffect(() => {
+    if (
+      autoRelinkAttempted ||
+      syncBootstrapping ||
+      !canvasStatus?.configured ||
+      subjects.length === 0 ||
+      !navigator.onLine
+    ) {
+      return;
+    }
+    const missingLink = subjects.some((s) => !s.canvasCourseId);
+    if (!missingLink) {
+      setAutoRelinkAttempted(true);
+      return;
+    }
+    setAutoRelinkAttempted(true);
+    void autoRelinkSubjectsWithCanvas(subjects).catch(() => {
+      // silencioso
+    });
+  }, [autoRelinkAttempted, syncBootstrapping, canvasStatus?.configured, subjects]);
 
   const handleOpenUcamImporter = (tab: 'catalog' | 'canvas' = 'catalog') => {
     setUcamImporterTab(tab);

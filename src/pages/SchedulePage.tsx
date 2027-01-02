@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   Calendar,
@@ -50,6 +50,7 @@ import type {
 import { getDaysUntilExam, toLocalDateString } from '../utils/planner';
 import {
   applyOfficialExamDatesToSubjects,
+  autoRelinkSubjectsWithCanvas,
   fetchAllCanvasAssignments,
   fetchLaureaWeeklySchedule,
   getCachedAssignments,
@@ -118,6 +119,7 @@ export const SchedulePage: React.FC<SchedulePageProps> = ({
   );
   const [tasksLoading, setTasksLoading] = useState(false);
   const [tasksError, setTasksError] = useState<string | null>(null);
+  const autoRelinkDoneRef = useRef(false);
 
   const examOverrides = userConfig.examOverrides ?? {};
 
@@ -135,18 +137,46 @@ export const SchedulePage: React.FC<SchedulePageProps> = ({
   );
 
   const loadCanvasAssignments = async (showNotice = false) => {
-    if (linkedCanvasCourseIds.length === 0) return;
+    if (subjects.length === 0) return;
     setTasksLoading(true);
     setTasksError(null);
     try {
-      const list = await fetchAllCanvasAssignments(linkedCanvasCourseIds);
+      let targetCourseIds = linkedCanvasCourseIds;
+      let relinkedCount = 0;
+
+      // Si faltan vínculos Canvas en alguna asignatura (una sola vez en carga automática o siempre al pulsar el botón)
+      const hasUnlinkedSubjects = subjects.some((s) => !s.canvasCourseId);
+      if (showNotice || (hasUnlinkedSubjects && !autoRelinkDoneRef.current)) {
+        autoRelinkDoneRef.current = true;
+        const relink = await autoRelinkSubjectsWithCanvas(subjects);
+        relinkedCount = relink.relinkedCount;
+        if (relink.linkedCourseIds.length > 0) {
+          targetCourseIds = relink.linkedCourseIds;
+        }
+      }
+
+      if (targetCourseIds.length === 0) {
+        if (showNotice) {
+          setBanner(
+            'No se encontraron asignaturas vinculadas a cursos activos de Canvas.'
+          );
+          window.setTimeout(() => setBanner(null), 4500);
+        }
+        return;
+      }
+
+      const list = await fetchAllCanvasAssignments(targetCourseIds);
       setCanvasAssignments(list);
-      if (showNotice) {
+      if (showNotice || relinkedCount > 0) {
         const withDue = list.filter((a) => Boolean(a.dueAt)).length;
+        const relinkSuffix =
+          relinkedCount > 0
+            ? ` (${relinkedCount} asignaturas re-vinculadas con Canvas)`
+            : '';
         setBanner(
-          `Tareas de Canvas sincronizadas: ${list.length} encontradas (${withDue} con fecha límite).`
+          `Tareas de Canvas sincronizadas: ${list.length} encontradas (${withDue} con fecha límite)${relinkSuffix}.`
         );
-        window.setTimeout(() => setBanner(null), 4500);
+        window.setTimeout(() => setBanner(null), 5000);
       }
     } catch (err) {
       const isNoToken =
@@ -164,10 +194,10 @@ export const SchedulePage: React.FC<SchedulePageProps> = ({
   };
 
   useEffect(() => {
-    if (linkedCanvasCourseIds.length > 0 && navigator.onLine) {
+    if (subjects.length > 0 && navigator.onLine) {
       void loadCanvasAssignments(false);
     }
-  }, [linkedCanvasCourseIds.join(',')]);
+  }, [subjects.length, linkedCanvasCourseIds.join(',')]);
 
   // Estado Horario Semanal Laurea
   const [weekStart, setWeekStart] = useState<string>(() =>
@@ -546,7 +576,7 @@ export const SchedulePage: React.FC<SchedulePageProps> = ({
         </div>
 
         <div className="flex flex-wrap items-center gap-2 shrink-0">
-          {linkedCanvasCourseIds.length > 0 && (
+          {subjects.length > 0 && (
             <button
               type="button"
               disabled={tasksLoading}
@@ -644,8 +674,8 @@ export const SchedulePage: React.FC<SchedulePageProps> = ({
                   {
                     id: 'tasks',
                     label:
-                      canvasTasksWithDateCount > 0
-                        ? `Tareas Canvas (${canvasTasksWithDateCount})`
+                      canvasTasksWithDateCount + undatedCanvasTasks.length > 0
+                        ? `Tareas Canvas (${canvasTasksWithDateCount + undatedCanvasTasks.length})`
                         : 'Tareas Canvas',
                   },
                   { id: 'final_1c', label: 'Finales 1C (Ene)' },
@@ -725,9 +755,18 @@ export const SchedulePage: React.FC<SchedulePageProps> = ({
               onEditExam={setEditingExam}
             />
           ) : filteredExamRows.length === 0 ? (
-            <div className="rounded-xl border border-dashed border-[#E4E4E7] dark:border-[#27272A] bg-white dark:bg-[#18181B] p-8 text-center text-xs text-zinc-500">
-              No hay exámenes en este filtro. Prueba a desmarcar "Solo mis asignaturas" o cambiar de convocatoria.
-            </div>
+            tasksLoading && examFilter === 'tasks' ? (
+              <div className="rounded-xl border border-[#E4E4E7] dark:border-[#27272A] bg-white dark:bg-[#18181B] p-8 flex items-center justify-center gap-2 text-xs text-zinc-500">
+                <Loader2 className="w-4 h-4 animate-spin text-cyan-500" />
+                <span>Sincronizando tareas desde Canvas...</span>
+              </div>
+            ) : examFilter === 'tasks' && undatedCanvasTasks.length > 0 ? null : (
+              <div className="rounded-xl border border-dashed border-[#E4E4E7] dark:border-[#27272A] bg-white dark:bg-[#18181B] p-8 text-center text-xs text-zinc-500">
+                {examFilter === 'tasks'
+                  ? 'No se han encontrado tareas con fecha en tus asignaturas de Canvas. Pulsa "Sincronizar tareas Canvas" para volver a consultarlas.'
+                  : 'No hay exámenes en este filtro. Prueba a desmarcar "Solo mis asignaturas" o cambiar de convocatoria.'}
+              </div>
+            )
           ) : (
             <div className="rounded-2xl border border-[#E4E4E7] dark:border-[#27272A] bg-white dark:bg-[#18181B] divide-y divide-[#E4E4E7] dark:divide-[#27272A]">
               {filteredExamRows.map((row) => {
