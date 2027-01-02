@@ -1,8 +1,8 @@
 # Nexum — Contexto técnico y operativo
 
-> **Versión del documento:** 2.5  
+> **Versión del documento:** 2.6  
 > **Última actualización:** 2027-01-02  
-> **Versión de aplicación (`APP_VERSION`):** `2027.01.02.4`  
+> **Versión de aplicación (`APP_VERSION`):** `2027.01.02.5`  
 > **Repositorio:** `mgesm/nexum` (rama `main`)  
 > **Producción:** https://mgesm.github.io/nexum/  
 > **Supabase:** proyecto `bpwwjfibxjvrkodhvthe` (`habtrack`, tablas aisladas `nexum_*`)
@@ -88,3 +88,4 @@ Todas las tablas cuentan con trigger `trg_nexum_*_updated_at` (`public.nexum_set
 | 2027-01-02 | Lector PDF Interno (`2027.01.02.2`) | Nuevo visor nativo `PdfReaderModal.tsx` sobre `pdfjs-dist` (compatible con escritorio e iPhone/PWA sin descargar archivos): renderizado HiDPI con lazy-load por `IntersectionObserver`, modo scroll continuo o página única, salto de página, zoom adaptable, rotación 90°, filtro lectura nocturna y caché LRU en memoria (`fetchCanvasPdfInMemory`), conectado a `CanvasMaterialsPanel.tsx`, `CanvasModulePicker.tsx` y `TopicEditor.tsx`. | `tsc --noEmit`, `npm run build` con `VITE_BASE_PATH=/nexum/` y despliegue en GitHub Pages. |
 | 2027-01-02 | UX Command Center (`2027.01.02.3`) | Tarjetas de asignaturas en `DashboardPage.tsx` convertidas en accesos directos clicables a la asignatura (con `stopPropagation` en el icono de edición) y eliminación del botón redundante *Estudiar ahora*. | `tsc --noEmit`, `npm run build` con `VITE_BASE_PATH=/nexum/` y despliegue en GitHub Pages. |
 | 2027-01-02 | Fix vínculo Canvas y Tareas (`2027.01.02.4`) | Corregido bug en `SubjectModal.tsx` que omitía `...initialSubject` y borraba `canvasCourseId`/`laureaCode` al editar una asignatura; añadido `autoRelinkSubjectsWithCanvas` en `ucamClient.ts`, `App.tsx` y `SchedulePage.tsx` para restaurar automáticamente los vínculos con Canvas y mostrar todas las tareas (con y sin fecha límite). | `tsc --noEmit`, `npm run build` con `VITE_BASE_PATH=/nexum/` y despliegue en GitHub Pages. |
+| 2027-01-02 | Flashcards y Tests desde PDFs Canvas (`2027.01.02.5`) | Nuevo generador de examen desde los PDFs reales del Aula Virtual (`generateExamDeckFromPdfs` en `geminiClient.ts` + motor local fallback sin API Key en `pdfQuestionGenerator.ts`), modal selector `CanvasPdfStudyGeneratorModal.tsx`, y `QuizMode.tsx` mejorado con preguntas tipo test de 4 opciones, etiqueta del PDF fuente y explicación al responder. | `tsc --noEmit`, `npm run build` con `VITE_BASE_PATH=/nexum/` y despliegue en GitHub Pages. |

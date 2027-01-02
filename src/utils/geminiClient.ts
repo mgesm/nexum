@@ -14,6 +14,22 @@ export interface GeneratedFlashcardDraft {
   back: string;
 }
 
+export interface GeneratedQuizQuestion {
+  id: string;
+  subjectId: string;
+  sourceName: string;
+  question: string;
+  options: string[];
+  correctIndex: number;
+  explanation: string;
+}
+
+export interface GeminiExamDeckResult {
+  flashcards: GeneratedFlashcardDraft[];
+  quizQuestions: Omit<GeneratedQuizQuestion, 'id' | 'subjectId'>[];
+  wasTruncated: boolean;
+}
+
 export interface GeminiStudyPackResult {
   summaryMarkdown: string;
   keyFormulas: GeneratedFormulaDraft[];
@@ -207,6 +223,180 @@ ${boundedText}`;
     flashcards,
     wasTruncated,
   };
+}
+
+/**
+ * Genera flashcards de repaso activo y preguntas tipo test de examen universitario (4 opciones + explicación)
+ * basadas estrictamente en el texto real extraído de los PDFs del Aula Virtual de la asignatura.
+ */
+export async function generateExamDeckFromPdfs(params: {
+  apiKey: string;
+  model: string;
+  subjectType: SubjectType;
+  subjectName: string;
+  sources: { name: string; text: string }[];
+  questionCount: number;
+  includeFlashcards: boolean;
+  includeQuiz: boolean;
+}): Promise<GeminiExamDeckResult> {
+  const {
+    apiKey,
+    model,
+    subjectType,
+    subjectName,
+    sources,
+    questionCount,
+    includeFlashcards,
+    includeQuiz,
+  } = params;
+
+  if (!apiKey.trim()) {
+    throw new Error('Configura tu API Key de Google Gemini en Ajustes para usar la IA.');
+  }
+
+  const combined = sources
+    .map((s) => `=== DOCUMENTO: ${s.name} ===\n${s.text.trim()}`)
+    .join('\n\n')
+    .trim();
+
+  if (combined.length < 60) {
+    throw new Error(
+      'Los PDFs seleccionados apenas contienen texto extraíble (pueden ser escaneados como imagen).'
+    );
+  }
+
+  const wasTruncated = combined.length > MAX_GEMINI_SOURCE_CHARS;
+  const boundedText = wasTruncated
+    ? combined.slice(0, MAX_GEMINI_SOURCE_CHARS)
+    : combined;
+
+  const systemPrompt =
+    subjectType === 'quantitative'
+      ? 'Eres un catedrático universitario de ADE (área cuantitativa: Econometría, Estadística, Finanzas, Contabilidad). Tu misión es redactar preguntas de examen real y flashcards rigurosas BASÁNDOSE EXCLUSIVAMENTE en los apuntes PDF proporcionados. Usa LaTeX válido ($...$ o $$...$$) cuando haya fórmulas. Devuelve SIEMPRE un JSON estricto.'
+      : 'Eres un catedrático universitario de ADE (área jurídica, dirección de empresas, marketing y economía). Tu misión es redactar preguntas de examen real y flashcards rigurosas BASÁNDOSE EXCLUSIVAMENTE en los apuntes PDF proporcionados (definiciones exactas, clasificaciones, requisitos, artículos, autores y modelos). Devuelve SIEMPRE un JSON estricto.';
+
+  const clampedCount = Math.max(4, Math.min(20, Math.round(questionCount)));
+
+  const userPrompt = `Asignatura: ${subjectName}
+Documentos incluidos: ${sources.map((s) => s.name).join(', ')}
+
+Genera en español un JSON estricto con esta estructura exacta:
+{
+  "flashcards": ${
+    includeFlashcards
+      ? `[{ "front": string, "back": string }] (${clampedCount} tarjetas de memorización activa, preguntas concisas y respuestas precisas de examen)`
+      : '[]'
+  },
+  "quizQuestions": ${
+    includeQuiz
+      ? `[{ "sourceName": string, "question": string, "options": [string, string, string, string], "correctIndex": number, "explanation": string }] (${clampedCount} preguntas tipo test de examen universitario con exactamente 4 opciones plausibles, "correctIndex" entre 0 y 3, "sourceName" con el nombre del documento del que sale la pregunta, y "explanation" breve explicando por qué es correcta según el PDF)`
+      : '[]'
+  }
+}
+
+REGLAS OBLIGATORIAS:
+- NO inventes temario ajeno a los documentos proporcionados.
+- En "quizQuestions", los 3 distractores deben ser realistas y académicos (evita opciones absurdas o obvias).
+- Reparte las preguntas equitativamente entre los documentos proporcionados.
+
+CONTENIDO REAL DE LOS PDFs:
+${boundedText}`;
+
+  let response: Response;
+  try {
+    response = await fetch(buildGeminiEndpoint(model, apiKey), {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        systemInstruction: { parts: [{ text: systemPrompt }] },
+        contents: [{ role: 'user', parts: [{ text: userPrompt }] }],
+        generationConfig: {
+          responseMimeType: 'application/json',
+          temperature: 0.3,
+        },
+      }),
+    });
+  } catch {
+    throw new Error(
+      'No se pudo conectar con la API de Google Gemini. Comprueba tu conexión a internet.'
+    );
+  }
+
+  const payload = (await response.json().catch(() => null)) as {
+    error?: { message?: string };
+    candidates?: Array<{
+      content?: { parts?: Array<{ text?: string }> };
+    }>;
+  } | null;
+
+  if (!response.ok) {
+    throw new Error(mapGeminiHttpError(response.status, payload?.error?.message));
+  }
+
+  const rawText = payload?.candidates?.[0]?.content?.parts
+    ?.map((p) => p.text ?? '')
+    .join('')
+    .trim();
+
+  if (!rawText) {
+    throw new Error('Gemini devolvió una respuesta vacía. Inténtalo de nuevo.');
+  }
+
+  let parsed: { flashcards?: unknown; quizQuestions?: unknown };
+  try {
+    parsed = JSON.parse(stripJsonCodeFence(rawText));
+  } catch {
+    throw new Error(
+      'No se pudo interpretar el JSON devuelto por Gemini. Vuelve a intentarlo.'
+    );
+  }
+
+  const flashcards: GeneratedFlashcardDraft[] = Array.isArray(parsed.flashcards)
+    ? parsed.flashcards
+        .map((item) => {
+          const obj = item as Record<string, unknown>;
+          const front = typeof obj?.front === 'string' ? obj.front.trim() : '';
+          const back = typeof obj?.back === 'string' ? obj.back.trim() : '';
+          return { front, back };
+        })
+        .filter((c) => c.front && c.back)
+    : [];
+
+  const fallbackSource = sources[0]?.name ?? 'PDF Canvas';
+
+  const quizQuestions = Array.isArray(parsed.quizQuestions)
+    ? parsed.quizQuestions
+        .map((item) => {
+          const obj = item as Record<string, unknown>;
+          const question =
+            typeof obj?.question === 'string' ? obj.question.trim() : '';
+          const options = Array.isArray(obj?.options)
+            ? obj.options
+                .map((o) => (typeof o === 'string' ? o.trim() : ''))
+                .filter(Boolean)
+                .slice(0, 4)
+            : [];
+          const rawIdx = Number(obj?.correctIndex);
+          const correctIndex =
+            Number.isInteger(rawIdx) && rawIdx >= 0 && rawIdx < options.length
+              ? rawIdx
+              : 0;
+          const explanation =
+            typeof obj?.explanation === 'string' ? obj.explanation.trim() : '';
+          const sourceName =
+            typeof obj?.sourceName === 'string' && obj.sourceName.trim()
+              ? obj.sourceName.trim()
+              : fallbackSource;
+          return { sourceName, question, options, correctIndex, explanation };
+        })
+        .filter((q) => q.question && q.options.length >= 2)
+    : [];
+
+  if (flashcards.length === 0 && quizQuestions.length === 0) {
+    throw new Error('Gemini no devolvió preguntas ni tarjetas válidas.');
+  }
+
+  return { flashcards, quizQuestions, wasTruncated };
 }
 
 export async function testGeminiConnection(

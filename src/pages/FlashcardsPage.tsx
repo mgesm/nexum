@@ -1,19 +1,32 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   Brain,
+  CheckCircle2,
   ClipboardCheck,
   Layers,
   Pencil,
   Plus,
   Search,
+  Sparkles,
   Trash2,
   X,
 } from 'lucide-react';
+import {
+  CanvasPdfStudyGeneratorModal,
+  type GeneratedStudyOutput,
+} from '../components/flashcards/CanvasPdfStudyGeneratorModal';
 import { MathMarkdown } from '../components/markdown/MathMarkdown';
 import { QuizMode } from '../components/flashcards/QuizMode';
 import { StudyDeck } from '../components/flashcards/StudyDeck';
 import { saveFlashcard, softDeleteFlashcard } from '../db/database';
-import type { AppRoute, Flashcard, Subject, Topic } from '../types/study';
+import type {
+  AppRoute,
+  Flashcard,
+  Subject,
+  Topic,
+  UserConfig,
+} from '../types/study';
+import type { GeneratedQuizQuestion } from '../utils/geminiClient';
 import { toLocalDateString } from '../utils/planner';
 import { isFlashcardDue } from '../utils/spacedRepetition';
 
@@ -21,8 +34,37 @@ interface FlashcardsPageProps {
   subjects: Subject[];
   topics: Topic[];
   flashcards: Flashcard[];
+  userConfig: UserConfig;
   initialSubjectId?: string;
   onNavigate: (route: AppRoute) => void;
+}
+
+const PDF_QUIZ_STORAGE_KEY = 'nexum_pdf_quiz_cache_v1';
+
+interface CachedPdfQuizMap {
+  [subjectId: string]: {
+    engine: 'gemini' | 'local';
+    questions: GeneratedQuizQuestion[];
+  };
+}
+
+function loadCachedPdfQuizzes(): CachedPdfQuizMap {
+  try {
+    const raw = localStorage.getItem(PDF_QUIZ_STORAGE_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw) as CachedPdfQuizMap;
+    return parsed && typeof parsed === 'object' ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+function saveCachedPdfQuizzes(map: CachedPdfQuizMap): void {
+  try {
+    localStorage.setItem(PDF_QUIZ_STORAGE_KEY, JSON.stringify(map));
+  } catch {
+    // ignore quota errors
+  }
 }
 
 type FlashcardsTab = 'study' | 'quiz' | 'manage';
@@ -31,6 +73,7 @@ export const FlashcardsPage: React.FC<FlashcardsPageProps> = ({
   subjects,
   topics,
   flashcards,
+  userConfig,
   initialSubjectId,
   onNavigate,
 }) => {
@@ -39,6 +82,11 @@ export const FlashcardsPage: React.FC<FlashcardsPageProps> = ({
     initialSubjectId ?? 'all'
   );
   const [searchQuery, setSearchQuery] = useState('');
+  const [pdfGeneratorOpen, setPdfGeneratorOpen] = useState(false);
+  const [pdfQuizBySubject, setPdfQuizBySubject] = useState<CachedPdfQuizMap>(
+    () => loadCachedPdfQuizzes()
+  );
+  const [generationBanner, setGenerationBanner] = useState<string | null>(null);
 
   // Formulario manual de creación/edición de flashcard
   const [editingCardId, setEditingCardId] = useState<string | null>(null);
@@ -121,6 +169,54 @@ export const FlashcardsPage: React.FC<FlashcardsPageProps> = ({
     });
   };
 
+  const activePdfQuiz = useMemo(() => {
+    if (selectedSubjectId !== 'all') {
+      const entry = pdfQuizBySubject[selectedSubjectId];
+      return entry
+        ? { questions: entry.questions, engine: entry.engine }
+        : { questions: [] as GeneratedQuizQuestion[], engine: null as 'gemini' | 'local' | null };
+    }
+    const allEntries = Object.values(pdfQuizBySubject);
+    const merged = allEntries.flatMap((e) => e.questions);
+    const engine = allEntries[0]?.engine ?? null;
+    return { questions: merged, engine };
+  }, [selectedSubjectId, pdfQuizBySubject]);
+
+  const handleStudyGenerated = (output: GeneratedStudyOutput) => {
+    if (output.quizQuestions.length > 0) {
+      setPdfQuizBySubject((prev) => {
+        const next: CachedPdfQuizMap = {
+          ...prev,
+          [output.subjectId]: {
+            engine: output.engineUsed,
+            questions: output.quizQuestions,
+          },
+        };
+        saveCachedPdfQuizzes(next);
+        return next;
+      });
+    }
+
+    setSelectedSubjectId(output.subjectId);
+    onNavigate({ page: 'flashcards', subjectId: output.subjectId });
+    setActiveTab(output.targetTab);
+
+    const parts: string[] = [];
+    if (output.flashcardsAdded > 0) {
+      parts.push(`${output.flashcardsAdded} flashcards SM-2 guardadas`);
+    }
+    if (output.quizQuestions.length > 0) {
+      parts.push(`${output.quizQuestions.length} preguntas de test`);
+    }
+    const engineLabel = output.engineUsed === 'gemini' ? 'Gemini IA' : 'Motor local PDF';
+    setGenerationBanner(
+      `Listo (${engineLabel}): ${parts.join(' y ')} desde ${output.sourcesUsed.length} ${
+        output.sourcesUsed.length === 1 ? 'documento' : 'documentos'
+      }.`
+    );
+    window.setTimeout(() => setGenerationBanner(null), 6000);
+  };
+
   const resetForm = () => {
     setEditingCardId(null);
     setFormFront('');
@@ -176,6 +272,15 @@ export const FlashcardsPage: React.FC<FlashcardsPageProps> = ({
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5">
+          <button
+            type="button"
+            onClick={() => setPdfGeneratorOpen(true)}
+            className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-medium bg-blue-600 text-white hover:bg-blue-700 transition-colors"
+          >
+            <Sparkles className="w-3.5 h-3.5" />
+            <span>Generar desde PDFs Canvas</span>
+          </button>
+
           <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-semibold border border-blue-500/30 bg-blue-500/10 text-blue-600 dark:text-blue-400 tabular-nums">
             <Layers className="w-3.5 h-3.5" />
             <span>
@@ -201,6 +306,22 @@ export const FlashcardsPage: React.FC<FlashcardsPageProps> = ({
           </select>
         </div>
       </div>
+
+      {generationBanner && (
+        <div className="rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-4 py-3 text-xs text-emerald-700 dark:text-emerald-400 flex items-center justify-between gap-2">
+          <span className="inline-flex items-center gap-2">
+            <CheckCircle2 className="w-4 h-4 shrink-0" />
+            <span>{generationBanner}</span>
+          </span>
+          <button
+            type="button"
+            onClick={() => setGenerationBanner(null)}
+            aria-label="Cerrar aviso"
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      )}
 
       {/* Pestañas */}
       <div className="flex items-center gap-1 border-b border-[#E4E4E7] dark:border-[#27272A] overflow-x-auto">
@@ -265,6 +386,9 @@ export const FlashcardsPage: React.FC<FlashcardsPageProps> = ({
           filteredCards={filteredCards}
           allCards={flashcards}
           subjectsById={subjectsById}
+          pdfQuizQuestions={activePdfQuiz.questions}
+          pdfQuizEngine={activePdfQuiz.engine}
+          onOpenPdfGenerator={() => setPdfGeneratorOpen(true)}
         />
       )}
 
@@ -477,6 +601,17 @@ export const FlashcardsPage: React.FC<FlashcardsPageProps> = ({
           </div>
         </div>
       )}
+
+      <CanvasPdfStudyGeneratorModal
+        isOpen={pdfGeneratorOpen}
+        subjects={subjects}
+        topics={topics}
+        userConfig={userConfig}
+        initialSubjectId={selectedSubjectId}
+        onClose={() => setPdfGeneratorOpen(false)}
+        onNavigate={onNavigate}
+        onGenerated={handleStudyGenerated}
+      />
     </div>
   );
 };
