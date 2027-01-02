@@ -324,7 +324,26 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
               return (
                 <div
                   key={subject.id}
-                  className="group rounded-xl border border-[#E4E4E7] dark:border-[#27272A] bg-white dark:bg-[#18181B] overflow-hidden flex flex-col hover:border-zinc-400 dark:hover:border-zinc-600 transition-colors"
+                  role="button"
+                  tabIndex={0}
+                  onClick={() =>
+                    onNavigate({
+                      page: 'subject',
+                      subjectId: subject.id,
+                      tab: 'syllabus',
+                    })
+                  }
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.preventDefault();
+                      onNavigate({
+                        page: 'subject',
+                        subjectId: subject.id,
+                        tab: 'syllabus',
+                      });
+                    }
+                  }}
+                  className="group cursor-pointer rounded-xl border border-[#E4E4E7] dark:border-[#27272A] bg-white dark:bg-[#18181B] overflow-hidden flex flex-col hover:border-zinc-400 dark:hover:border-zinc-500 hover:shadow-sm focus:outline-none focus:ring-2 focus:ring-blue-500/40 transition-all"
                 >
                   {/* Acento superior de color */}
                   <div className="h-1 w-full" style={{ backgroundColor: subject.color }} />
@@ -333,7 +352,9 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
                     <div className="flex items-start justify-between gap-2">
                       <div className="min-w-0">
                         <div className="flex items-center gap-2">
-                          <h3 className="font-semibold text-base truncate">{subject.name}</h3>
+                          <h3 className="font-semibold text-base truncate group-hover:text-blue-600 dark:group-hover:text-blue-400 transition-colors">
+                            {subject.name}
+                          </h3>
                         </div>
                         <div className="flex items-center gap-2 mt-1 text-[11px] text-zinc-500 dark:text-zinc-400">
                           {subject.code && <span className="font-mono">{subject.code}</span>}
@@ -348,7 +369,10 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
 
                       <button
                         type="button"
-                        onClick={() => onEditSubject(subject)}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onEditSubject(subject);
+                        }}
                         aria-label={`Editar ${subject.name}`}
                         title="Editar asignatura"
                         className="p-1.5 rounded-lg text-zinc-400 hover:text-zinc-800 dark:hover:text-zinc-100 hover:bg-zinc-100 dark:hover:bg-zinc-800 transition-colors shrink-0"
@@ -401,24 +425,6 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
                           }}
                         />
                       </div>
-                    </div>
-
-                    {/* Acción principal */}
-                    <div className="mt-5 pt-3 border-t border-[#E4E4E7] dark:border-[#27272A]">
-                      <button
-                        type="button"
-                        onClick={() =>
-                          onNavigate({
-                            page: 'subject',
-                            subjectId: subject.id,
-                            tab: 'syllabus',
-                          })
-                        }
-                        className="w-full inline-flex items-center justify-center gap-1.5 py-2 px-3 rounded-lg text-xs font-medium bg-zinc-100 hover:bg-zinc-200 text-zinc-900 dark:bg-zinc-800/90 dark:hover:bg-zinc-800 dark:text-zinc-100 transition-colors"
-                      >
-                        <span>Estudiar ahora</span>
-                        <ArrowRight className="w-3.5 h-3.5" />
-                      </button>
                     </div>
                   </div>
                 </div>

@@ -1,8 +1,8 @@
 # Nexum — Contexto técnico y operativo
 
-> **Versión del documento:** 2.3  
+> **Versión del documento:** 2.4  
 > **Última actualización:** 2027-01-02  
-> **Versión de aplicación (`APP_VERSION`):** `2027.01.02.2`  
+> **Versión de aplicación (`APP_VERSION`):** `2027.01.02.3`  
 > **Repositorio:** `mgesm/nexum` (rama `main`)  
 > **Producción:** https://mgesm.github.io/nexum/  
 > **Supabase:** proyecto `bpwwjfibxjvrkodhvthe` (`habtrack`, tablas aisladas `nexum_*`)
@@ -86,3 +86,4 @@ Todas las tablas cuentan con trigger `trg_nexum_*_updated_at` (`public.nexum_set
 | 2027-01-01 | Nueva Identidad Visual (`2027.01.01.11` → `2027.01.01.12`) | Rediseño del icono PWA/favicon (`public/icon.svg`) y nuevo componente vectorial `NexumBrand.tsx` con las proporciones exactas de la Propuesta 1 (*Monolith Geometric* `NEXUM.` + isotipo `N.`), integrado en `Sidebar.tsx`, cabecera móvil (`App.tsx`) y pantalla de acceso (`AuthScreen.tsx`). | `tsc --noEmit`, `npm run build` con `VITE_BASE_PATH=/nexum/` y despliegue en GitHub Pages. |
 | 2027-01-02 | Navegación Móvil (`2027.01.02.1`) | Añadida la pestaña **Agenda** (`#/schedule`, Exámenes, Tareas y Horarios) directamente en la barra inferior móvil (`MobileNav.tsx`, 6 pestañas adaptadas con `safe-area`) y limpiado el botón duplicado en la cabecera móvil (`App.tsx`). | `tsc --noEmit`, `npm run build` con `VITE_BASE_PATH=/nexum/` y despliegue en GitHub Pages. |
 | 2027-01-02 | Lector PDF Interno (`2027.01.02.2`) | Nuevo visor nativo `PdfReaderModal.tsx` sobre `pdfjs-dist` (compatible con escritorio e iPhone/PWA sin descargar archivos): renderizado HiDPI con lazy-load por `IntersectionObserver`, modo scroll continuo o página única, salto de página, zoom adaptable, rotación 90°, filtro lectura nocturna y caché LRU en memoria (`fetchCanvasPdfInMemory`), conectado a `CanvasMaterialsPanel.tsx`, `CanvasModulePicker.tsx` y `TopicEditor.tsx`. | `tsc --noEmit`, `npm run build` con `VITE_BASE_PATH=/nexum/` y despliegue en GitHub Pages. |
+| 2027-01-02 | UX Command Center (`2027.01.02.3`) | Tarjetas de asignaturas en `DashboardPage.tsx` convertidas en accesos directos clicables a la asignatura (con `stopPropagation` en el icono de edición) y eliminación del botón redundante *Estudiar ahora*. | `tsc --noEmit`, `npm run build` con `VITE_BASE_PATH=/nexum/` y despliegue en GitHub Pages. |
