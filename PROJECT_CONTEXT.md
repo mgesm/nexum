@@ -1,8 +1,8 @@
 # Nexum — Contexto técnico y operativo
 
-> **Versión del documento:** 2.1  
-> **Última actualización:** 2027-01-01  
-> **Versión de aplicación (`APP_VERSION`):** `2027.01.01.12`  
+> **Versión del documento:** 2.2  
+> **Última actualización:** 2027-01-02  
+> **Versión de aplicación (`APP_VERSION`):** `2027.01.02.1`  
 > **Repositorio:** `mgesm/nexum` (rama `main`)  
 > **Producción:** https://mgesm.github.io/nexum/  
 > **Supabase:** proyecto `bpwwjfibxjvrkodhvthe` (`habtrack`, tablas aisladas `nexum_*`)
@@ -84,3 +84,4 @@ Todas las tablas cuentan con trigger `trg_nexum_*_updated_at` (`public.nexum_set
 | 2027-01-01 | Edición de Exámenes (`2027.01.01.9`) | Migración aditiva `0003_nexum_exam_overrides.sql` (`exam_overrides jsonb` en `nexum_user_config`), sincronización Dexie + Supabase + backups JSON, nuevo modal `ExamEditModal.tsx` accesible al pinchar sobre cualquier examen en Lista o Calendario (Semanal, Mensual, detalle del día) para editar fecha, franja horaria, aula y nota de incidencia, restaurar dato oficial UCAM y propagar al planificador/Dashboard/SubjectDetailPage. | `tsc --noEmit`, `npm run build` con `VITE_BASE_PATH=/nexum/` y despliegue en GitHub Pages. |
 | 2027-01-01 | Materiales, Páginas y Tareas Canvas (`2027.01.01.10`) | Edge Function `nexum-ucam-proxy` v3 (expansión completa de ítems por módulo, lectura de páginas Wiki `canvas-page` convertidas a Markdown, tareas en lote `canvas-all-assignments` y descarga de cualquier formato `.docx`/`.pptx`/`.xlsx`/`.pdf`), nuevo panel visible al entrar en cada asignatura (`CanvasMaterialsPanel.tsx`), importador selectivo de contenidos (`CanvasBulkImporterModal.tsx` con checkboxes por módulo/archivo y extracción PDF/Página), tareas Canvas integradas junto a exámenes en `SchedulePage.tsx` + `ExamCalendarView.tsx` (Semanal/Mensual/Trimestral/Curso) y tarjeta *Próximas entregas Canvas* en `DashboardPage.tsx`. | `tsc --noEmit`, `npm run build` con `VITE_BASE_PATH=/nexum/`, Edge Function v3 activa y despliegue en GitHub Pages. |
 | 2027-01-01 | Nueva Identidad Visual (`2027.01.01.11` → `2027.01.01.12`) | Rediseño del icono PWA/favicon (`public/icon.svg`) y nuevo componente vectorial `NexumBrand.tsx` con las proporciones exactas de la Propuesta 1 (*Monolith Geometric* `NEXUM.` + isotipo `N.`), integrado en `Sidebar.tsx`, cabecera móvil (`App.tsx`) y pantalla de acceso (`AuthScreen.tsx`). | `tsc --noEmit`, `npm run build` con `VITE_BASE_PATH=/nexum/` y despliegue en GitHub Pages. |
+| 2027-01-02 | Navegación Móvil (`2027.01.02.1`) | Añadida la pestaña **Agenda** (`#/schedule`, Exámenes, Tareas y Horarios) directamente en la barra inferior móvil (`MobileNav.tsx`, 6 pestañas adaptadas con `safe-area`) y limpiado el botón duplicado en la cabecera móvil (`App.tsx`). | `tsc --noEmit`, `npm run build` con `VITE_BASE_PATH=/nexum/` y despliegue en GitHub Pages. |

@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import {
   BarChart3,
   BookOpen,
+  CalendarDays,
   Layers,
   LayoutDashboard,
   Plus,
@@ -30,7 +31,7 @@ export const MobileNav: React.FC<MobileNavProps> = ({
       {/* Drawer inferior de asignaturas para acceso rápido en iPhone */}
       {subjectsSheetOpen && (
         <div
-          className="no-print md:hidden fixed inset-0 z-50 bg-black/50 backdrop-blur-xs flex items-end"
+          className="no-print md:hidden fixed inset-0 z-50 bg-black/50 backdrop-blur-sm flex items-end"
           onClick={() => setSubjectsSheetOpen(false)}
         >
           <div
@@ -96,11 +97,11 @@ export const MobileNav: React.FC<MobileNavProps> = ({
 
       {/* Barra inferior fija con soporte safe-area iPhone */}
       <nav className="no-print md:hidden fixed bottom-0 inset-x-0 z-40 border-t border-[#E4E4E7] dark:border-[#27272A] bg-white/95 dark:bg-[#18181B]/95 backdrop-blur-md pb-[env(safe-area-inset-bottom)]">
-        <div className="grid grid-cols-5 h-14">
+        <div className="grid grid-cols-6 h-14">
           <button
             type="button"
             onClick={() => onNavigate({ page: 'dashboard' })}
-            className={`flex flex-col items-center justify-center gap-0.5 text-[11px] font-medium transition-colors ${
+            className={`flex flex-col items-center justify-center gap-0.5 text-[10px] font-medium transition-colors ${
               route.page === 'dashboard'
                 ? 'text-blue-600 dark:text-blue-400'
                 : 'text-zinc-500 dark:text-zinc-400'
@@ -113,7 +114,7 @@ export const MobileNav: React.FC<MobileNavProps> = ({
           <button
             type="button"
             onClick={() => setSubjectsSheetOpen(true)}
-            className={`flex flex-col items-center justify-center gap-0.5 text-[11px] font-medium transition-colors ${
+            className={`flex flex-col items-center justify-center gap-0.5 text-[10px] font-medium transition-colors ${
               route.page === 'subject'
                 ? 'text-blue-600 dark:text-blue-400'
                 : 'text-zinc-500 dark:text-zinc-400'
@@ -125,8 +126,21 @@ export const MobileNav: React.FC<MobileNavProps> = ({
 
           <button
             type="button"
+            onClick={() => onNavigate({ page: 'schedule' })}
+            className={`flex flex-col items-center justify-center gap-0.5 text-[10px] font-medium transition-colors ${
+              route.page === 'schedule'
+                ? 'text-blue-600 dark:text-blue-400'
+                : 'text-zinc-500 dark:text-zinc-400'
+            }`}
+          >
+            <CalendarDays className="w-4 h-4" />
+            <span>Agenda</span>
+          </button>
+
+          <button
+            type="button"
             onClick={() => onNavigate({ page: 'flashcards' })}
-            className={`flex flex-col items-center justify-center gap-0.5 text-[11px] font-medium transition-colors ${
+            className={`flex flex-col items-center justify-center gap-0.5 text-[10px] font-medium transition-colors ${
               route.page === 'flashcards'
                 ? 'text-blue-600 dark:text-blue-400'
                 : 'text-zinc-500 dark:text-zinc-400'
@@ -139,7 +153,7 @@ export const MobileNav: React.FC<MobileNavProps> = ({
           <button
             type="button"
             onClick={() => onNavigate({ page: 'analytics' })}
-            className={`flex flex-col items-center justify-center gap-0.5 text-[11px] font-medium transition-colors ${
+            className={`flex flex-col items-center justify-center gap-0.5 text-[10px] font-medium transition-colors ${
               route.page === 'analytics'
                 ? 'text-blue-600 dark:text-blue-400'
                 : 'text-zinc-500 dark:text-zinc-400'
@@ -152,7 +166,7 @@ export const MobileNav: React.FC<MobileNavProps> = ({
           <button
             type="button"
             onClick={() => onNavigate({ page: 'settings' })}
-            className={`flex flex-col items-center justify-center gap-0.5 text-[11px] font-medium transition-colors ${
+            className={`flex flex-col items-center justify-center gap-0.5 text-[10px] font-medium transition-colors ${
               route.page === 'settings'
                 ? 'text-blue-600 dark:text-blue-400'
                 : 'text-zinc-500 dark:text-zinc-400'

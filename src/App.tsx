@@ -1,7 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import type { Session } from '@supabase/supabase-js';
 import {
-  CalendarDays,
   Loader2,
   Moon,
   RefreshCw,
@@ -219,19 +218,6 @@ export const App: React.FC = () => {
 
             <div className="flex items-center gap-1.5">
               <MobileTimerPill />
-              <button
-                type="button"
-                onClick={() => navigate({ page: 'schedule' })}
-                title="Horarios y Exámenes 2026/27"
-                aria-label="Horarios y Exámenes"
-                className={`p-1.5 rounded-lg transition-colors ${
-                  route.page === 'schedule'
-                    ? 'bg-blue-500/15 text-blue-600 dark:text-blue-400'
-                    : 'text-zinc-500 dark:text-zinc-400 hover:bg-zinc-100 dark:hover:bg-zinc-800'
-                }`}
-              >
-                <CalendarDays className="w-4 h-4" />
-              </button>
               <button
                 type="button"
                 onClick={() => void syncNow()}

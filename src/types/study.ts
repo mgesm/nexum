@@ -1,5 +1,5 @@
-export const APP_VERSION = '2027.01.01.12';
-export const APP_PUBLISHED_AT = '2027-01-01 18:38 CET';
+export const APP_VERSION = '2027.01.02.1';
+export const APP_PUBLISHED_AT = '2027-01-02 10:22 CET';
 
 export type SubjectType = 'quantitative' | 'theoretical';
 export type TopicStatus = 'not_started' | 'reading' | 'reviewing' | 'mastered';
