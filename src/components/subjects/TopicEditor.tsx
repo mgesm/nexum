@@ -42,6 +42,10 @@ import {
   MathMarkdown,
   normalizeRawLatex,
 } from '../markdown/MathMarkdown';
+import {
+  PdfReaderModal,
+  type PdfReaderSource,
+} from '../pdf/PdfReaderModal';
 import { CanvasModulePicker } from '../ucam/CanvasModulePicker';
 
 interface TopicEditorProps {
@@ -75,6 +79,8 @@ export const TopicEditor: React.FC<TopicEditorProps> = ({
   const [pdfLoading, setPdfLoading] = useState(false);
   const [pdfProgress, setPdfProgress] = useState<string | null>(null);
   const [pdfResult, setPdfResult] = useState<PdfExtractionResult | null>(null);
+  const [loadedPdfFile, setLoadedPdfFile] = useState<File | null>(null);
+  const [pdfReaderSource, setPdfReaderSource] = useState<PdfReaderSource | null>(null);
   const [showRawPdfText, setShowRawPdfText] = useState(false);
   const [canvasPickerOpen, setCanvasPickerOpen] = useState(false);
 
@@ -228,6 +234,7 @@ export const TopicEditor: React.FC<TopicEditorProps> = ({
       const extracted = await extractTextFromPdf(file, (curr, total) => {
         setPdfProgress(`Extrayendo pág. ${curr}/${total}...`);
       });
+      setLoadedPdfFile(file);
       setPdfResult(extracted);
       setShowRawPdfText(false);
       showSuccess(
@@ -659,6 +666,22 @@ export const TopicEditor: React.FC<TopicEditorProps> = ({
             </div>
 
             <div className="flex flex-wrap items-center gap-2">
+              {loadedPdfFile && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    setPdfReaderSource({
+                      title: loadedPdfFile.name,
+                      file: loadedPdfFile,
+                    })
+                  }
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-medium bg-blue-600 text-white hover:bg-blue-700 transition-colors"
+                >
+                  <Eye className="w-3.5 h-3.5" />
+                  <span>Leer PDF</span>
+                </button>
+              )}
+
               <button
                 type="button"
                 onClick={() => setShowRawPdfText((v) => !v)}
@@ -1068,6 +1091,11 @@ export const TopicEditor: React.FC<TopicEditorProps> = ({
         onPageImported={handleImportCanvasPage}
         onAddAssignmentAsSubTask={handleAddCanvasAssignmentSubTask}
         onNavigate={onNavigate}
+      />
+
+      <PdfReaderModal
+        source={pdfReaderSource}
+        onClose={() => setPdfReaderSource(null)}
       />
     </div>
   );

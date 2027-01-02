@@ -4,6 +4,8 @@ import pdfWorkerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
 // Worker empaquetado por Vite con soporte de subruta (/nexum/) en GitHub Pages sin errores de CORS
 pdfjsLib.GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
 
+export { pdfjsLib };
+
 export interface PdfExtractionResult {
   fileName: string;
   pageCount: number;

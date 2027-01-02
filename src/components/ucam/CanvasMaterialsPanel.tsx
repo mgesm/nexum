@@ -7,6 +7,7 @@ import {
   CloudDownload,
   Download,
   ExternalLink,
+  Eye,
   FileSpreadsheet,
   FileText,
   FolderInput,
@@ -29,11 +30,16 @@ import {
   downloadCanvasFile,
   fetchCanvasCourseDetails,
   fetchCanvasPage,
+  fetchCanvasPdfInMemory,
   getCachedCourseDetails,
   triggerBrowserFileDownload,
   UcamProxyError,
 } from '../../utils/ucamClient';
 import { MathMarkdown } from '../markdown/MathMarkdown';
+import {
+  PdfReaderModal,
+  type PdfReaderSource,
+} from '../pdf/PdfReaderModal';
 import { CanvasBulkImporterModal } from './CanvasBulkImporterModal';
 
 interface CanvasMaterialsPanelProps {
@@ -67,9 +73,10 @@ export const CanvasMaterialsPanel: React.FC<CanvasMaterialsPanelProps> = ({
   const [downloadingId, setDownloadingId] = useState<string | null>(null);
   const [bulkImporterOpen, setBulkImporterOpen] = useState(false);
 
-  // Vista previa de una Página de Canvas
+  // Vista previa de una Página de Canvas y Lector PDF interno
   const [pagePreviewLoading, setPagePreviewLoading] = useState(false);
   const [pagePreview, setPagePreview] = useState<CanvasPageContent | null>(null);
+  const [pdfReaderSource, setPdfReaderSource] = useState<PdfReaderSource | null>(null);
 
   const loadMaterials = async (forceRemote = false) => {
     if (!subject.canvasCourseId) return;
@@ -302,13 +309,53 @@ export const CanvasMaterialsPanel: React.FC<CanvasMaterialsPanelProps> = ({
                                     }`}
                                   />
                                 )}
-                                <span className="truncate">{item.title}</span>
+                                {item.type === 'File' && item.fileId && item.isPdf ? (
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setPdfReaderSource({
+                                        title: item.title,
+                                        loadFile: () =>
+                                          fetchCanvasPdfInMemory(
+                                            item.fileId!,
+                                            subject.canvasCourseId
+                                          ),
+                                      })
+                                    }
+                                    className="truncate text-left font-medium hover:text-blue-600 dark:hover:text-blue-400 transition-colors"
+                                    title="Abrir en el lector PDF interno"
+                                  >
+                                    {item.title}
+                                  </button>
+                                ) : (
+                                  <span className="truncate">{item.title}</span>
+                                )}
                                 <span className="px-1.5 py-0.5 rounded bg-zinc-100 dark:bg-zinc-800 text-[10px] font-mono text-zinc-500 shrink-0">
                                   {getBadgeForItem(item)}
                                 </span>
                               </div>
 
                               <div className="flex items-center gap-1.5 shrink-0">
+                                {item.type === 'File' && item.fileId && item.isPdf && (
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setPdfReaderSource({
+                                        title: item.title,
+                                        loadFile: () =>
+                                          fetchCanvasPdfInMemory(
+                                            item.fileId!,
+                                            subject.canvasCourseId
+                                          ),
+                                      })
+                                    }
+                                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-[11px] font-medium bg-blue-600 text-white hover:bg-blue-700 transition-colors"
+                                  >
+                                    <Eye className="w-3 h-3" />
+                                    <span>Leer</span>
+                                  </button>
+                                )}
+
                                 {item.type === 'Page' && item.pageUrl && (
                                   <button
                                     type="button"
@@ -326,6 +373,7 @@ export const CanvasMaterialsPanel: React.FC<CanvasMaterialsPanelProps> = ({
                                     type="button"
                                     disabled={downloadingId !== null}
                                     onClick={() => void handleDownloadAnyFile(item)}
+                                    title="Descargar copia al dispositivo"
                                     className="inline-flex items-center gap-1 px-2 py-1 rounded-md text-[11px] font-medium border border-[#E4E4E7] dark:border-[#27272A] hover:bg-zinc-100 dark:hover:bg-zinc-800 disabled:opacity-50"
                                   >
                                     {downloadingId === item.id ? (
@@ -333,7 +381,7 @@ export const CanvasMaterialsPanel: React.FC<CanvasMaterialsPanelProps> = ({
                                     ) : (
                                       <Download className="w-3 h-3" />
                                     )}
-                                    <span>Descargar</span>
+                                    {!item.isPdf && <span>Descargar</span>}
                                   </button>
                                 )}
 
@@ -435,6 +483,11 @@ export const CanvasMaterialsPanel: React.FC<CanvasMaterialsPanelProps> = ({
           </div>
         </div>
       )}
+      {/* Lector PDF interno (sin descarga) */}
+      <PdfReaderModal
+        source={pdfReaderSource}
+        onClose={() => setPdfReaderSource(null)}
+      />
     </>
   );
 };

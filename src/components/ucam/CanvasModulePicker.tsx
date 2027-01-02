@@ -8,6 +8,7 @@ import {
   CloudDownload,
   Download,
   ExternalLink,
+  Eye,
   FileText,
   FolderOpen,
   ListChecks,
@@ -25,12 +26,16 @@ import type {
 } from '../../types/study';
 import {
   downloadCanvasFile,
-  downloadCanvasPdfAsFile,
   fetchCanvasCourseDetails,
   fetchCanvasPage,
+  fetchCanvasPdfInMemory,
   triggerBrowserFileDownload,
   UcamProxyError,
 } from '../../utils/ucamClient';
+import {
+  PdfReaderModal,
+  type PdfReaderSource,
+} from '../pdf/PdfReaderModal';
 
 interface CanvasModulePickerProps {
   isOpen: boolean;
@@ -60,6 +65,7 @@ export const CanvasModulePicker: React.FC<CanvasModulePickerProps> = ({
   const [importingPageId, setImportingPageId] = useState<string | null>(null);
   const [addedAssignmentIds, setAddedAssignmentIds] = useState<Set<string>>(new Set());
   const [error, setError] = useState<{ message: string; expired: boolean } | null>(null);
+  const [pdfReaderSource, setPdfReaderSource] = useState<PdfReaderSource | null>(null);
 
   useEffect(() => {
     if (!isOpen || !subject.canvasCourseId) return;
@@ -115,7 +121,7 @@ export const CanvasModulePicker: React.FC<CanvasModulePickerProps> = ({
     setDownloadingFileId(fileId);
     setError(null);
     try {
-      const file = await downloadCanvasPdfAsFile(fileId, subject.canvasCourseId);
+      const file = await fetchCanvasPdfInMemory(fileId, subject.canvasCourseId);
       onPdfDownloaded(file);
       onClose();
     } catch (err) {
@@ -325,19 +331,38 @@ export const CanvasModulePicker: React.FC<CanvasModulePickerProps> = ({
 
                               <div className="flex items-center gap-1.5 shrink-0">
                                 {item.type === 'File' && item.fileId && item.isPdf ? (
-                                  <button
-                                    type="button"
-                                    disabled={downloadingFileId !== null}
-                                    onClick={() => void handleDownloadPdf(item.fileId!)}
-                                    className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-medium bg-blue-600 text-white hover:bg-blue-700 disabled:opacity-50"
-                                  >
-                                    {downloadingFileId === item.fileId ? (
-                                      <Loader2 className="w-3 h-3 animate-spin" />
-                                    ) : (
-                                      <CloudDownload className="w-3 h-3" />
-                                    )}
-                                    <span>Extraer PDF</span>
-                                  </button>
+                                  <>
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        setPdfReaderSource({
+                                          title: item.title,
+                                          loadFile: () =>
+                                            fetchCanvasPdfInMemory(
+                                              item.fileId!,
+                                              subject.canvasCourseId
+                                            ),
+                                        })
+                                      }
+                                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-medium border border-[#E4E4E7] dark:border-[#27272A] hover:bg-zinc-100 dark:hover:bg-zinc-800"
+                                    >
+                                      <Eye className="w-3 h-3" />
+                                      <span>Leer</span>
+                                    </button>
+                                    <button
+                                      type="button"
+                                      disabled={downloadingFileId !== null}
+                                      onClick={() => void handleDownloadPdf(item.fileId!)}
+                                      className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-medium bg-blue-600 text-white hover:bg-blue-700 disabled:opacity-50"
+                                    >
+                                      {downloadingFileId === item.fileId ? (
+                                        <Loader2 className="w-3 h-3 animate-spin" />
+                                      ) : (
+                                        <CloudDownload className="w-3 h-3" />
+                                      )}
+                                      <span>Extraer PDF</span>
+                                    </button>
+                                  </>
                                 ) : item.type === 'File' && item.fileId ? (
                                   <button
                                     type="button"
@@ -442,6 +467,15 @@ export const CanvasModulePicker: React.FC<CanvasModulePickerProps> = ({
           )}
         </div>
       </div>
+
+      <PdfReaderModal
+        source={pdfReaderSource}
+        onClose={() => setPdfReaderSource(null)}
+        onExtractToEditor={(file) => {
+          onPdfDownloaded(file);
+          onClose();
+        }}
+      />
     </div>
   );
 };

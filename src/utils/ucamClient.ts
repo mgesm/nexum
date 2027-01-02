@@ -310,6 +310,31 @@ export function triggerBrowserFileDownload(file: File): void {
   window.setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
+// Caché ligera en memoria (máx. 6 PDFs por sesión) para reabrir apuntes al instante
+const pdfMemoryCache = new Map<string, File>();
+
+export async function fetchCanvasPdfInMemory(
+  fileId: string,
+  courseId?: string
+): Promise<File> {
+  const key = `${courseId ?? ''}:${fileId}`;
+  const hit = pdfMemoryCache.get(key);
+  if (hit) {
+    // Refrescar LRU
+    pdfMemoryCache.delete(key);
+    pdfMemoryCache.set(key, hit);
+    return hit;
+  }
+
+  const file = await downloadCanvasPdfAsFile(fileId, courseId);
+  if (pdfMemoryCache.size >= 6) {
+    const oldestKey = pdfMemoryCache.keys().next().value;
+    if (oldestKey) pdfMemoryCache.delete(oldestKey);
+  }
+  pdfMemoryCache.set(key, file);
+  return file;
+}
+
 export async function downloadCanvasPdfAsFile(
   fileId: string,
   courseId?: string
